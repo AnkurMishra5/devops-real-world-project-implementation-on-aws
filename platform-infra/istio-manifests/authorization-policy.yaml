@@ -1,0 +1,103 @@
+# ==============================================================================
+# AuthorizationPolicy — Service-level RBAC inside the mesh
+#
+# PeerAuthentication (mTLS) handles AUTHENTICATION (who you are).
+# AuthorizationPolicy handles AUTHORIZATION (what you're allowed to do).
+#
+# PRINCIPLE: deny-all by default, then whitelist specific paths.
+# The first policy (deny-all in retail namespace) rejects everything.
+# Subsequent policies explicitly allow only the required service-to-service calls.
+#
+# INTERVIEWER EXPLANATION:
+#   "Even inside the cluster, services can only call what they're explicitly
+#    authorized to call. The payment-service only accepts calls from
+#    checkout-service. If the catalog-service pod is compromised and tries
+#    to call payment-service directly, Istio rejects it at the network level
+#    before the request reaches the payment-service pod."
+# ==============================================================================
+
+# Default deny-all for the retail namespace
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-all
+  namespace: retail
+spec:
+  {} # Empty spec = deny all — no rules = no traffic allowed
+---
+# Allow: checkout-service → payment-service (POST /v1/payments only)
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-checkout-to-payment
+  namespace: retail
+spec:
+  selector:
+    matchLabels:
+      app: payment-service
+  rules:
+    - from:
+        - source:
+            principals:
+              # Istio identity = spiffe://cluster.local/ns/<ns>/sa/<serviceaccount>
+              - "cluster.local/ns/retail/sa/checkout-service"
+      to:
+        - operation:
+            methods: ["POST"]
+            paths: ["/v1/payments", "/v1/payments/*"]
+---
+# Allow: order-service → inventory-service (GET + POST)
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-order-to-inventory
+  namespace: retail
+spec:
+  selector:
+    matchLabels:
+      app: inventory-service
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/retail/sa/order-service"
+      to:
+        - operation:
+            methods: ["GET", "POST", "PUT"]
+            paths: ["/v1/inventory/*"]
+---
+# Allow: ui → catalog-service, search-service, recommendations-service (GET only)
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-ui-to-catalog
+  namespace: retail
+spec:
+  selector:
+    matchLabels:
+      app: catalog-service
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/retail/sa/ui"
+              - "cluster.local/ns/retail/sa/search-service"
+      to:
+        - operation:
+            methods: ["GET"]
+---
+# Allow: Prometheus scraping from observability namespace
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: retail
+spec:
+  rules:
+    - from:
+        - source:
+            namespaces: ["observability"]
+      to:
+        - operation:
+            methods: ["GET"]
+            paths: ["/metrics"]

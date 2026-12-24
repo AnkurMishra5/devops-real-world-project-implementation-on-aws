@@ -1,0 +1,35 @@
+# ==============================================================================
+# NetworkPolicy: default-deny-all
+#
+# WHAT IT DOES:
+#   Blocks ALL ingress and egress traffic to/from every pod in the retail
+#   namespace by default. Subsequent NetworkPolicies then explicitly allow
+#   only the traffic that is needed.
+#
+# RELATIONSHIP WITH ISTIO:
+#   This is Kubernetes-layer network policy (iptables/eBPF via the CNI).
+#   Istio AuthorizationPolicy operates at the application layer (L7).
+#   They are complementary — NetworkPolicy blocks at L3/L4 (IP + port),
+#   Istio AuthorizationPolicy blocks at L7 (HTTP method, path, identity).
+#   Having both means: even if Istio is misconfigured, the network layer
+#   still enforces isolation. Defense in depth.
+#
+# INTERVIEW EXPLANATION:
+#   "We apply a default-deny NetworkPolicy to the retail namespace.
+#    This is Kubernetes-native network segmentation using the VPC CNI.
+#    Combined with Istio AuthorizationPolicy, we have two independent
+#    layers of enforcement. An attacker who bypasses Istio still hits
+#    the iptables rules enforced by the CNI."
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: retail
+spec:
+  podSelector: {}      # Applies to ALL pods in the namespace
+  policyTypes:
+    - Ingress
+    - Egress
+  # No ingress or egress rules = deny everything
+  # Subsequent NetworkPolicies add explicit allows on top of this

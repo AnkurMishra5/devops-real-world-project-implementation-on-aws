@@ -1,0 +1,52 @@
+# ==============================================================================
+# ResourceQuota — retail namespace
+#
+# WHAT IT DOES:
+#   Sets cluster-wide resource budgets for the retail namespace.
+#   Prevents the retail namespace from consuming more than its allocated share
+#   of cluster resources, leaving capacity for platform components.
+#
+# WHY THIS MATTERS (interview explanation):
+#   "We allocate cluster resources explicitly per namespace using ResourceQuota.
+#    The retail namespace has a budget of 300 vCPU and 600GB memory.
+#    Our observability namespace and karpenter have separate budgets.
+#    If a misconfigured HPA tries to scale up to 500 pods due to a runaway
+#    metric, the ResourceQuota caps the total CPU consumption. This prevents
+#    one team's bug from consuming the entire cluster and evicting
+#    platform-critical pods like istiod or Karpenter."
+#
+# HOW TO SIZE:
+#   Total cluster capacity (200 vCPU on-demand + 400 vCPU spot = 600 vCPU)
+#   Platform components (karpenter, istio, argocd, prometheus): ~50 vCPU
+#   Retail namespace budget: 300 vCPU (leaves headroom for node churn + burst)
+# ==============================================================================
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: retail-resourcequota
+  namespace: retail
+spec:
+  hard:
+    # Compute resources
+    requests.cpu:    "150"      # 150 vCPU total requests across all pods
+    requests.memory: "300Gi"    # 300GB total memory requests
+    limits.cpu:      "300"      # 300 vCPU total limits (burst headroom)
+    limits.memory:   "600Gi"    # 600GB total memory limits
+
+    # Object count limits — prevent namespace explosion
+    pods:                   "500"   # Max 500 pods in retail namespace
+    services:               "50"    # Max 50 Services (we have 24 services)
+    secrets:                "100"   # Max 100 Secrets
+    configmaps:             "100"   # Max 100 ConfigMaps
+    persistentvolumeclaims: "50"    # Max 50 PVCs
+    services.loadbalancers: "0"     # NO LoadBalancer Services — all traffic via Istio Gateway
+    services.nodeports:     "0"     # NO NodePort Services — security requirement
+
+    # Storage
+    requests.storage: "500Gi"       # Total PVC storage across namespace
+
+    # Limit QoS class
+    # count/pods.BestEffort=0 would prevent pods with no resource requests.
+    # We allow Burstable (has requests but limits != requests) and Guaranteed.
+    count/horizontalpodautoscalers.autoscaling: "30"   # Max 30 HPAs (we have 24)
+    count/poddisruptionbudgets.policy:          "30"   # Max 30 PDBs

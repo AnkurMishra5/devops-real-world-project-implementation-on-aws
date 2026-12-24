@@ -1,0 +1,226 @@
+# ==============================================================================
+# GitHub Actions CI — Go services
+# Triggered for: catalog-service, cart-service, checkout-service, order-service,
+#   inventory-service, auth-service, user-profile-service, reviews-service,
+#   offers-service, wishlist-service, notification-service, shipping-service,
+#   tracking-service, returns-service, analytics-ingestion-service
+#
+# PIPELINE STAGES (same concept as your Jenkins pipeline):
+#   Jenkins stage('Fetch code')       → GitHub Actions checks out code automatically
+#   Jenkins stage('Build')            → go build
+#   Jenkins stage('UNIT TEST')        → go test
+#   Jenkins stage('Sonar Analysis')   → replaced by Trivy (container security scan)
+#   Jenkins stage('Build App Image')  → docker build
+#   Jenkins stage('Upload App Image') → docker push to ECR
+#   Jenkins stage('Deploy to ECS')    → update values-prod.yaml → ArgoCD deploys
+#   post { always { slackSend } }     → Slack notification on success/failure
+#
+# HOW IT TRIGGERS:
+#   push to main     → full pipeline (build + push + deploy)
+#   pull_request     → build + test + Trivy only (no push, no deploy)
+#   This prevents untested code from ever reaching ECR.
+# ==============================================================================
+
+name: CI — Go Service
+
+on:
+  push:
+    branches: [main]
+    paths:
+      # Only run when THIS service's code changes — not every push to the mono repo
+      - 'services/${{ github.event.repository.name }}/**'
+      - '.github/workflows/ci-go.yaml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/${{ github.event.repository.name }}/**'
+
+env:
+  AWS_REGION:     ap-south-1
+  ECR_REGISTRY:   123456789012.dkr.ecr.ap-south-1.amazonaws.com
+  ECR_REPOSITORY: retailcorp/${{ github.event.repository.name }}
+
+jobs:
+  ci:
+    name: Build → Test → Scan → Push → Deploy
+    runs-on: ubuntu-latest
+
+    # Permissions required for OIDC-based AWS authentication
+    # OIDC = no long-lived AWS credentials stored as GitHub secrets
+    # GitHub generates a short-lived token, AWS trusts it via IAM OIDC provider
+    permissions:
+      id-token:      write   # Required for OIDC token generation
+      contents:      write   # Required to commit values-prod.yaml update
+      pull-requests: write   # Required to post Trivy scan results as PR comment
+      security-events: write # Required to upload SARIF results to GitHub Security
+
+    steps:
+      # ── STEP 1: Checkout ────────────────────────────────────────────────────
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── STEP 2: Set up Go ────────────────────────────────────────────────────
+      - name: Set up Go 1.22
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          # Cache Go module downloads — avoids re-downloading on every run
+          # Equivalent to Jenkins: "maven dependency:go-offline" caching in Nexus
+          cache: true
+          cache-dependency-path: services/${{ github.event.repository.name }}/go.sum
+
+      # ── STEP 3: Download dependencies ────────────────────────────────────────
+      - name: Download Go modules
+        working-directory: services/${{ github.event.repository.name }}
+        run: go mod download
+
+      # ── STEP 4: Build (compile) ───────────────────────────────────────────────
+      # Equivalent to Jenkins: stage('Build') { sh 'mvn install' }
+      - name: Build binary
+        working-directory: services/${{ github.event.repository.name }}
+        run: |
+          CGO_ENABLED=0 GOOS=linux go build \
+            -ldflags="-w -s" \
+            -o /tmp/server \
+            ./cmd/server
+          echo "Build succeeded — binary size: $(du -sh /tmp/server | cut -f1)"
+
+      # ── STEP 5: Run unit tests ────────────────────────────────────────────────
+      # Equivalent to Jenkins: stage('UNIT TEST') { sh 'mvn test' }
+      # -race = detect race conditions (concurrent map writes etc.)
+      # -coverprofile = generate coverage report
+      - name: Run unit tests
+        working-directory: services/${{ github.event.repository.name }}
+        run: |
+          go test ./... \
+            -v \
+            -race \
+            -coverprofile=coverage.out \
+            -covermode=atomic \
+            -timeout=5m
+          go tool cover -func=coverage.out | tail -1
+
+      # ── STEP 6: Static analysis (golangci-lint) ───────────────────────────────
+      # Equivalent to Jenkins: stage('Checkstyle Analysis')
+      # Catches: unused variables, error handling issues, security anti-patterns
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.59
+          working-directory: services/${{ github.event.repository.name }}
+
+      # ── STEP 7: Authenticate to AWS via OIDC ─────────────────────────────────
+      # NO long-lived AWS_ACCESS_KEY_ID stored in GitHub secrets.
+      # GitHub generates a JWT, AWS verifies it via the OIDC trust relationship.
+      # The IAM role only allows pushes to ECR — least privilege.
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/retailcorp-github-actions-ecr-push
+          aws-region:     ${{ env.AWS_REGION }}
+
+      # ── STEP 8: Log in to ECR ─────────────────────────────────────────────────
+      # Equivalent to Jenkins: docker.withRegistry(vprofileRegistry, registryCredential)
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # ── STEP 9: Build Docker image ────────────────────────────────────────────
+      # Equivalent to Jenkins: stage('Build App Image') { dockerImage = docker.build(...) }
+      # We tag with the git SHA — unique, immutable, traceable to exact commit
+      - name: Build Docker image
+        working-directory: services/${{ github.event.repository.name }}
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build \
+            -f ../../dockerfiles/Dockerfile.go \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
+            --build-arg SERVICE_NAME=${{ github.event.repository.name }} \
+            --label "git.commit=${{ github.sha }}" \
+            --label "git.branch=${{ github.ref_name }}" \
+            --label "build.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            .
+
+      # ── STEP 10: Trivy vulnerability scan ─────────────────────────────────────
+      # Equivalent to Jenkins: OWASP dependency check + Sonarqube analysis
+      # Trivy scans the built image for:
+      #   - OS package CVEs (Alpine packages)
+      #   - Go dependency CVEs (go.sum)
+      #   - Misconfigurations (Dockerfile issues)
+      # CRITICAL CVEs → pipeline fails (exit-code: '1')
+      # Results uploaded to GitHub Security tab as SARIF
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref:    '${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}'
+          format:       'sarif'
+          output:       'trivy-results.sarif'
+          severity:     'CRITICAL,HIGH'
+          exit-code:    '1'           # Fail pipeline on CRITICAL or HIGH CVE
+          ignore-unfixed: true        # Don't fail on CVEs with no fix available yet
+
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()   # Upload even if Trivy found issues (so you can see them)
+        with:
+          sarif_file: trivy-results.sarif
+
+      # ── STEP 11: Push to ECR ──────────────────────────────────────────────────
+      # Equivalent to Jenkins: stage('Upload App Image') { dockerImage.push(...) }
+      # Only runs on push to main (not on pull_request)
+      - name: Push image to ECR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          echo "IMAGE_URI=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_ENV
+
+      # ── STEP 12: Remove local Docker images ───────────────────────────────────
+      # Equivalent to Jenkins: stage('Remove Container Images') { sh 'docker rmi -f ...' }
+      - name: Clean up local Docker images
+        if: always()
+        run: docker rmi -f $(docker images -q) 2>/dev/null || true
+
+      # ── STEP 13: Update values-prod.yaml → trigger ArgoCD ─────────────────────
+      # This is the GitOps trigger. No kubectl, no helm upgrade.
+      # We update the image tag in the Helm values file and commit.
+      # ArgoCD detects the commit and deploys automatically.
+      # Equivalent to Jenkins: stage('Deploy to ECS') — but GitOps style.
+      - name: Update image tag in values-prod.yaml
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_TAG:    ${{ github.sha }}
+          SERVICE_NAME: ${{ github.event.repository.name }}
+          GH_TOKEN:     ${{ secrets.GITOPS_TOKEN }}
+        run: |
+          # Clone the retail-app repo (which holds values-prod.yaml)
+          git config --global user.email "ci-bot@retailcorp.in"
+          git config --global user.name  "RetailCorp CI Bot"
+
+          # Update image tag using sed — simple and reliable
+          sed -i "s|tag:.*|tag: \"${IMAGE_TAG}\"|g" \
+            services/${SERVICE_NAME}/values-prod.yaml
+
+          git add services/${SERVICE_NAME}/values-prod.yaml
+          git commit -m "ci: update ${SERVICE_NAME} image to ${IMAGE_TAG} [skip ci]"
+          # [skip ci] prevents this commit from triggering another CI run
+          git push
+
+      # ── STEP 14: Slack notification ───────────────────────────────────────────
+      # Equivalent to Jenkins: post { always { slackSend ... } }
+      - name: Notify Slack
+        uses: slackapi/slack-github-action@v1.26.0
+        if: always()
+        with:
+          channel-id: 'platform-deployments'
+          slack-message: |
+            ${{ job.status == 'success' && ':white_check_mark:' || ':red_circle:' }} *${{ github.event.repository.name }}* CI ${{ job.status }}
+            Branch: `${{ github.ref_name }}`  Commit: `${{ github.sha }}`
+            Actor: ${{ github.actor }}
+            <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Run>
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}

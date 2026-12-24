@@ -1,0 +1,30 @@
+# order-service — Go. ON-DEMAND (order data must not be lost to spot interruption).
+service:
+  name: order-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 60
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/order-service
+  tag: stable
+resources:
+  requests: { cpu: 300m, memory: 512Mi }
+  limits:   { cpu: 1500m, memory: 1Gi }
+hpa:
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilization: 65
+  targetMemoryUtilization: 75
+pdb:
+  minAvailable: 2
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 20 }
+  readiness: { path: /ready,   initialDelaySeconds: 10 }
+serviceAccount:
+  roleArn: "arn:aws:iam::123456789012:role/retailcorp-prod-eks-order-service-role"
+env:
+  - { name: DB_HOST,          secretRef: { name: order-db-secret, key: host } }
+  - { name: DB_PASSWORD,      secretRef: { name: order-db-secret, key: password } }
+  - { name: ORDER_EVENTS_QUEUE, value: "retailcorp-prod-order-events" }
+  - { name: OTEL_SERVICE_NAME, value: order-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }

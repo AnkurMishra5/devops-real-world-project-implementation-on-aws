@@ -1,0 +1,25 @@
+{{- define "service-template.pdb" -}}
+# PodDisruptionBudget — guarantees minimum availability during:
+# - Node drain (kubectl drain, Karpenter consolidation, spot interruption)
+# - Cluster upgrades
+# - Voluntary disruptions (node maintenance)
+#
+# minAvailable: 1 means at least 1 pod must be running during any disruption.
+# For critical services (payment, auth), we set minAvailable to 2.
+# This prevents Karpenter from draining a node if it would take the last
+# payment-service pod offline.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.service.name }}
+  namespace: {{ .Values.service.namespace | default "retail" }}
+spec:
+  {{- if .Values.pdb.minAvailable }}
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  {{- else }}
+  maxUnavailable: {{ .Values.pdb.maxUnavailable | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      app: {{ .Values.service.name }}
+{{- end -}}

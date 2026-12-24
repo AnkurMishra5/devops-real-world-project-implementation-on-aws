@@ -1,0 +1,26 @@
+# cert-manager ClusterIssuers and Certificate — sync after cert-manager Helm install
+# sync-wave: -3 (same wave as observability — after Istio, before retail services)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cert-manager-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/retailcorp/platform-gitops
+    targetRevision: main
+    path: platform-components/cert-manager
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -1,0 +1,50 @@
+# ==============================================================================
+# ClusterIssuer — Let's Encrypt Production
+#
+# This tells cert-manager: "When I need a certificate, go to Let's Encrypt
+# production and use DNS-01 challenge via Route53 to prove I own the domain."
+#
+# TWO ISSUERS — why:
+#   letsencrypt-staging: Use this FIRST when testing. Rate limit: 150 certs/day.
+#                        Cert is NOT trusted by browsers (but that's OK for testing).
+#   letsencrypt-prod:    Use for real. Rate limit: 5 certs/week per domain.
+#                        If you misconfigure and hit the rate limit, you're locked
+#                        out for a week. Always test with staging first.
+#
+# DNS-01 CHALLENGE — how Let's Encrypt verifies you own retailcorp.in:
+#   1. cert-manager asks Let's Encrypt for a cert for *.retailcorp.in
+#   2. Let's Encrypt says "prove you own retailcorp.in by putting this TXT record
+#      at _acme-challenge.retailcorp.in"
+#   3. cert-manager uses Route53 (via IAM role) to create that TXT record
+#   4. Let's Encrypt checks the TXT record exists
+#   5. Verification passes → cert issued → cert-manager stores it as a K8s Secret
+#   6. cert-manager deletes the TXT record (cleanup)
+#
+# WHY DNS-01 NOT HTTP-01:
+#   HTTP-01 requires Let's Encrypt to reach http://retailcorp.in/.well-known/acme-challenge/...
+#   That means your cluster must be publicly reachable on port 80.
+#   DNS-01 only requires Route53 access — works even if cluster is private.
+#   Also the only way to get WILDCARD certificates (*.retailcorp.in).
+# ==============================================================================
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    # Let's Encrypt production endpoint
+    server: https://acme-v02.api.letsencrypt.org/directory
+
+    # Your email — Let's Encrypt sends expiry warnings here (backup to cert-manager)
+    email: platform-engineering@retailcorp.in
+
+    # Stores the ACME account private key as a Kubernetes Secret
+    privateKeySecretRef:
+      name: letsencrypt-prod-account-key
+
+    solvers:
+      - dns01:
+          route53:
+            region: ap-south-1
+            # cert-manager uses the IAM role (via Pod Identity) to create TXT records
+            # The role ARN is configured in Helm values via Pod Identity annotation

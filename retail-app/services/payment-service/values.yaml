@@ -1,0 +1,33 @@
+# payment-service — Java. ALWAYS on-demand nodes (PCI-DSS + no spot interruptions).
+# PCI-DSS scope: this service handles card data. Namespace-level NetworkPolicy,
+# mTLS STRICT, and AuthorizationPolicy restrict access to checkout-service only.
+service:
+  name: payment-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 90  # In-flight payment transactions must complete
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/payment-service
+  tag: stable
+resources:
+  requests: { cpu: 500m, memory: 1Gi  }
+  limits:   { cpu: 2000m, memory: 2Gi }
+hpa:
+  minReplicas: 3
+  maxReplicas: 15
+  targetCPUUtilization: 55   # Payment is latency-sensitive — scale early
+  targetMemoryUtilization: 70
+pdb:
+  minAvailable: 2             # Never drop below 2 — payment availability is SLA-bound
+probes:
+  liveness:  { path: /actuator/health/liveness,  initialDelaySeconds: 60 }
+  readiness: { path: /actuator/health/readiness, initialDelaySeconds: 30 }
+serviceAccount:
+  roleArn: "arn:aws:iam::123456789012:role/retailcorp-prod-eks-payment-service-role"  # Secrets Manager for API keys
+env:
+  - { name: RAZORPAY_KEY_ID,      secretRef: { name: payment-secrets, key: razorpay-key-id } }
+  - { name: RAZORPAY_KEY_SECRET,  secretRef: { name: payment-secrets, key: razorpay-key-secret } }
+  - { name: DB_URL,               secretRef: { name: payment-db-secret, key: url } }
+  - { name: JAVA_OPTS,            value: "-Xms512m -Xmx1536m -XX:+UseG1GC" }
+  - { name: OTEL_SERVICE_NAME,    value: payment-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }

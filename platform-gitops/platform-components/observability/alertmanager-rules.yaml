@@ -1,0 +1,158 @@
+# ==============================================================================
+# PrometheusRule — RetailCorp custom alerting rules
+#
+# These are BUSINESS-LEVEL alerts on top of the default Kubernetes alerts
+# that kube-prometheus-stack installs. The defaults cover node health,
+# pod crashloops, OOM. These cover service-level SLOs.
+#
+# INTERVIEW EXPLANATION:
+#   "We defined SLO-based alerts. Payment-service has a 99.99% availability
+#    target and p99 latency < 500ms. If error rate exceeds 0.01% over 5 minutes,
+#    PagerDuty fires. If p99 latency exceeds 400ms (80% of budget), Slack
+#    fires as an early warning before PagerDuty threshold is hit."
+# ==============================================================================
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: retailcorp-slo-alerts
+  namespace: observability
+  labels:
+    # This label tells kube-prometheus-stack to load this rule
+    release: kube-prometheus-stack
+spec:
+  groups:
+    # ── PAYMENT SERVICE SLO ──────────────────────────────────────────────────
+    - name: payment-service-slo
+      interval: 30s
+      rules:
+        - alert: PaymentServiceHighErrorRate
+          expr: |
+            (
+              sum(rate(istio_requests_total{
+                destination_service_name="payment-service",
+                response_code=~"5.."
+              }[5m]))
+              /
+              sum(rate(istio_requests_total{
+                destination_service_name="payment-service"
+              }[5m]))
+            ) > 0.001
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            service: payment-service
+          annotations:
+            summary: "Payment service error rate above SLO (>0.1%)"
+            description: "Payment service 5xx error rate is {{ $value | humanizePercentage }} over last 5 minutes. SLO is 0.01%."
+            runbook: "https://wiki.retailcorp.in/runbooks/payment-service-errors"
+
+        - alert: PaymentServiceHighLatency
+          expr: |
+            histogram_quantile(0.99,
+              sum(rate(istio_request_duration_milliseconds_bucket{
+                destination_service_name="payment-service"
+              }[5m])) by (le)
+            ) > 400
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            service: payment-service
+          annotations:
+            summary: "Payment service p99 latency approaching SLO threshold"
+            description: "Payment service p99 latency is {{ $value }}ms. SLO is 500ms."
+
+    # ── CHECKOUT SERVICE SLO ─────────────────────────────────────────────────
+    - name: checkout-service-slo
+      interval: 30s
+      rules:
+        - alert: CheckoutServiceHighErrorRate
+          expr: |
+            (
+              sum(rate(istio_requests_total{
+                destination_service_name="checkout-service",
+                response_code=~"5.."
+              }[5m]))
+              /
+              sum(rate(istio_requests_total{
+                destination_service_name="checkout-service"
+              }[5m]))
+            ) > 0.005
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            service: checkout-service
+          annotations:
+            summary: "Checkout service error rate above SLO (>0.5%)"
+            description: "{{ $value | humanizePercentage }} of checkout requests failing."
+
+    # ── KARPENTER NODE SCALING ────────────────────────────────────────────────
+    - name: karpenter-scaling
+      rules:
+        - alert: KarpenterNodeProvisioningFailed
+          expr: |
+            sum(karpenter_nodes_allocatable{}) == 0
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Karpenter has no allocatable nodes"
+            description: "Karpenter reports 0 allocatable nodes. Pods may be stuck Pending."
+
+        - alert: KarpenterHighPendingPods
+          expr: |
+            sum(kube_pod_status_phase{phase="Pending", namespace="retail"}) > 10
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "More than 10 retail pods stuck Pending for 5 minutes"
+            description: "{{ $value }} pods Pending. Karpenter may be unable to provision nodes."
+
+    # ── ISTIO MESH HEALTH ─────────────────────────────────────────────────────
+    - name: istio-mesh-health
+      rules:
+        - alert: IstiodUnavailable
+          expr: |
+            sum(up{job="istiod"}) == 0
+          for: 1m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Istiod is down — service mesh control plane unavailable"
+            description: "No istiod instances are reachable. mTLS cert rotation and config distribution stopped."
+
+    # ── RETAIL NAMESPACE GENERAL ──────────────────────────────────────────────
+    - name: retail-general
+      rules:
+        - alert: ServiceHighRestartRate
+          expr: |
+            sum by (pod, namespace) (
+              increase(kube_pod_container_status_restarts_total{namespace="retail"}[15m])
+            ) > 3
+          for: 0m
+          labels:
+            severity: warning
+            team: retail
+          annotations:
+            summary: "Pod {{ $labels.pod }} restarted more than 3 times in 15 minutes"
+            description: "CrashLoopBackOff or OOMKill likely. Check logs."
+
+        - alert: PersistentVolumeAlmostFull
+          expr: |
+            (
+              kubelet_volume_stats_used_bytes
+              / kubelet_volume_stats_capacity_bytes
+            ) > 0.85
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "PVC {{ $labels.persistentvolumeclaim }} is 85% full"
+            description: "Volume will fill up and cause pod failure. Expand or clean up."

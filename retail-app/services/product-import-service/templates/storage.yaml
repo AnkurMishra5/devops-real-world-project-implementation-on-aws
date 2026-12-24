@@ -1,0 +1,58 @@
+# ==============================================================================
+# PersistentVolumeClaims for product-import-service
+#
+# TWO PVCs:
+#   1. S3 PVC  → backed by S3 CSI driver → mounts S3 bucket as /imports/
+#   2. EFS PVC → backed by EFS CSI driver → mounts EFS as /staging/ (ReadWriteMany)
+# ==============================================================================
+
+# ── PVC 1: S3 CSI mount ───────────────────────────────────────────────────────
+# This PVC mounts the S3 bucket retailcorp-prod-product-imports at /imports/
+# The Mountpoint for Amazon S3 CSI driver creates a FUSE filesystem over S3.
+# The pod sees it as a normal directory. Files are streamed from S3 on read.
+#
+# INTERVIEW TALKING POINT:
+#   "For product-import-service, sellers upload CSV files to S3. Rather than
+#    writing SDK code to download files, we mount the S3 bucket directly as
+#    a volume using the Mountpoint S3 CSI driver. The pod reads files at
+#    /imports/seller123.csv as if they were local files. This reduces
+#    code complexity and eliminates the need to manage temporary file downloads."
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: product-import-s3-pvc
+  namespace: retail
+spec:
+  accessModes:
+    - ReadWriteMany    # S3 is accessible from multiple pods simultaneously
+  storageClassName: s3-csi-sc   # Must match StorageClass created by S3 CSI addon
+  resources:
+    requests:
+      storage: 1Gi    # Requested storage is not enforced for S3 — S3 is unlimited
+                       # But the value is required by the K8s API spec
+
+---
+# ── PVC 2: EFS mount ──────────────────────────────────────────────────────────
+# This PVC mounts the EFS filesystem at /staging/
+# Multiple import worker pods can write processed results here simultaneously.
+# ReadWriteMany = EFS. ReadWriteOnce = EBS (only one pod at a time).
+#
+# INTERVIEW TALKING POINT:
+#   "We use EFS for the staging directory where multiple import workers write
+#    their processed results. EFS supports ReadWriteMany — all 10 worker pods
+#    can write to /staging/ concurrently. EBS does not support this — it's
+#    ReadWriteOnce only. This is the key difference between EBS and EFS
+#    in a Kubernetes context."
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: product-import-efs-pvc
+  namespace: retail
+spec:
+  accessModes:
+    - ReadWriteMany    # Only EFS supports this — EBS would fail here
+  storageClassName: efs-sc   # Created by EFS CSI addon Terraform
+  resources:
+    requests:
+      storage: 10Gi   # EFS auto-scales — this is just an initial size hint

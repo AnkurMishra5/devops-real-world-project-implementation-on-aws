@@ -1,0 +1,44 @@
+{{- define "service-template.hpa" -}}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Values.service.name }}
+  namespace: {{ .Values.service.namespace | default "retail" }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Values.service.name }}
+  minReplicas: {{ .Values.hpa.minReplicas | default 2 }}
+  maxReplicas: {{ .Values.hpa.maxReplicas | default 20 }}
+  metrics:
+    # Scale on CPU — most microservices are CPU-bound
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.hpa.targetCPUUtilization | default 70 }}
+    # Scale on memory — useful for in-memory caches (catalog, recommendations)
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.hpa.targetMemoryUtilization | default 80 }}
+  behavior:
+    scaleUp:
+      # Scale up fast — don't wait during traffic spikes (flash sales, Diwali)
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 4            # Add up to 4 pods at a time
+          periodSeconds: 60
+    scaleDown:
+      # Scale down slowly — avoid flapping during brief traffic lulls
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1            # Remove 1 pod at a time
+          periodSeconds: 60
+{{- end -}}

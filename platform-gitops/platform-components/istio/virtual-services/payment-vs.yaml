@@ -1,0 +1,22 @@
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: payment-service
+  namespace: retail
+spec:
+  hosts:
+    - payment-service
+  gateways:
+    - mesh
+  http:
+    - route:
+        - destination:
+            host: payment-service
+            port:
+              number: 8080
+            subset: stable
+      timeout: 10s
+      retries:
+        attempts: 1
+        perTryTimeout: 10s
+        retryOn: "connect-failure,reset"

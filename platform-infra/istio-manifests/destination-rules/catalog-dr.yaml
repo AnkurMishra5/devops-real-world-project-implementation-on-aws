@@ -1,0 +1,49 @@
+# ==============================================================================
+# DestinationRule: catalog-service
+#
+# DestinationRules define HOW traffic is sent to a service after routing:
+# - Load balancing algorithm (ROUND_ROBIN, LEAST_CONN, etc.)
+# - Connection pool limits (circuit breaker thresholds)
+# - Subset definitions (stable vs canary — matched by pod labels)
+# - Outlier detection (ejects misbehaving pods from the load balancing pool)
+#
+# CIRCUIT BREAKER (outlier detection):
+#   If a catalog-service pod returns 5 consecutive 5xx errors within 1 minute,
+#   Istio ejects it from the pool for 3 minutes. Traffic goes to healthy pods.
+#   After 3 minutes it gets 10% of traffic as a probe. If still failing,
+#   ejection duration doubles (exponential backoff).
+#   This prevents a single bad pod from degrading the whole service.
+#
+# CONNECTION POOL:
+#   http2MaxRequests: 1000 — max concurrent requests to this service
+#   pendingRequests: 100   — queue size when all connections are busy
+#   If exceeded: requests are rejected with 503 immediately (fail fast),
+#   rather than piling up and causing memory exhaustion.
+# ==============================================================================
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: catalog-service
+  namespace: retail
+spec:
+  host: catalog-service
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_CONN     # Send to the pod with fewest active requests
+    connectionPool:
+      http:
+        http2MaxRequests: 1000
+        http1MaxPendingRequests: 100
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 1m
+      baseEjectionTime: 3m
+      maxEjectionPercent: 50  # Never eject more than 50% of pods — keeps service available
+      minHealthPercent: 50
+  subsets:
+    - name: stable
+      labels:
+        version: stable       # Matches pods with label version: stable
+    - name: canary
+      labels:
+        version: canary

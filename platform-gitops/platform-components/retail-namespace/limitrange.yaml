@@ -1,0 +1,70 @@
+# ==============================================================================
+# LimitRange — retail namespace
+#
+# WHAT IT DOES:
+#   Enforces minimum and maximum resource requests/limits per container.
+#   Also sets DEFAULT values for containers that don't specify resources.
+#
+# WHY THIS MATTERS:
+#   Without a LimitRange, a developer can deploy a container with:
+#     resources: {}   ← no limits at all
+#   That container can consume ALL CPU and memory on the node, starving
+#   every other pod on that node. This is called a "noisy neighbour" problem.
+#
+#   The defaultRequest ensures every container gets a sensible baseline.
+#   The max prevents any single container from being sized irresponsibly.
+#
+# INTERVIEW EXPLANATION:
+#   "We enforce resource governance at the namespace level using LimitRange.
+#    Every container in the retail namespace must declare CPU and memory.
+#    If a developer forgets to set resources, the LimitRange injects defaults.
+#    If they try to set limits above the max (e.g. 32GB memory for a simple
+#    API), the admission controller rejects the pod. This prevents a single
+#    misconfigured service from destabilising the entire node."
+# ==============================================================================
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: retail-limitrange
+  namespace: retail
+spec:
+  limits:
+    - type: Container
+      # Default REQUEST injected when container does not specify resources
+      # Karpenter uses requests to determine node size needed
+      defaultRequest:
+        cpu:    100m     # 0.1 vCPU — sensible baseline for a small service
+        memory: 128Mi    # 128MB — most Go binaries need less than this
+
+      # Default LIMIT injected when container does not specify limits
+      # Prevents a container with no limits from consuming unlimited resources
+      default:
+        cpu:    500m     # 0.5 vCPU default limit
+        memory: 512Mi    # 512MB default limit
+
+      # Minimum allowed values — prevents 0 or near-zero requests
+      # (which would trick the scheduler into packing too many pods per node)
+      min:
+        cpu:    50m
+        memory: 64Mi
+
+      # Maximum allowed values per container
+      # A developer cannot request more than these without a PR review
+      # For services that genuinely need more (recommendations, fraud-detection),
+      # they already have higher values in their values.yaml which are within these bounds
+      max:
+        cpu:    4000m    # 4 vCPU max per container
+        memory: 6Gi      # 6GB max per container
+
+    - type: Pod
+      # Pod-level max (sum of all containers in the pod)
+      max:
+        cpu:    8000m    # 8 vCPU max per pod (covers init containers + sidecars)
+        memory: 12Gi     # 12GB max per pod
+
+    - type: PersistentVolumeClaim
+      # Prevent accidentally creating huge PVCs
+      max:
+        storage: 100Gi
+      min:
+        storage: 1Gi

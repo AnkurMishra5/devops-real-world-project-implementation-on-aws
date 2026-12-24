@@ -1,0 +1,170 @@
+# kube-prometheus-stack values — Production
+# Full metrics + alerting + dashboards for EKS, Istio, Karpenter, services
+
+grafana:
+  enabled: true
+  replicas: 2
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClassName: gp3
+  adminPassword: ""             # Set via K8s secret — never hardcode passwords
+  ingress:
+    enabled: true
+    ingressClassName: alb
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    hosts:
+      - grafana.retailcorp.in
+  grafana.ini:
+    auth.generic_oauth:
+      enabled: true
+      name: "RetailCorp SSO"
+      client_id: grafana
+      scopes: "openid profile email groups"
+      auth_url: "https://accounts.google.com/o/oauth2/v2/auth"
+      token_url: "https://oauth2.googleapis.com/token"
+      api_url: "https://openidconnect.googleapis.com/v1/userinfo"
+  # Pre-load datasources: Prometheus, Loki, Tempo
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      url: http://loki-gateway.observability.svc.cluster.local
+      isDefault: false
+    - name: Tempo
+      type: tempo
+      url: http://tempo-query-frontend.observability.svc.cluster.local:3100
+      isDefault: false
+      jsonData:
+        tracesToLogsV2:
+          datasourceUid: loki
+          filterByTraceID: true
+        serviceMap:
+          datasourceUid: prometheus
+  # Pre-load dashboards for Kubernetes, Istio, Karpenter
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: default
+          orgId: 1
+          folder: ""
+          type: file
+          options:
+            path: /var/lib/grafana/dashboards/default
+  dashboards:
+    default:
+      # Kubernetes cluster overview
+      kubernetes-cluster:
+        gnetId: 7249
+        revision: 1
+        datasource: Prometheus
+      # Istio service mesh
+      istio-mesh:
+        gnetId: 7639
+        revision: 1
+        datasource: Prometheus
+      # Karpenter
+      karpenter:
+        gnetId: 20398
+        revision: 1
+        datasource: Prometheus
+      # JVM (for Java services)
+      jvm-micrometer:
+        gnetId: 4701
+        revision: 1
+        datasource: Prometheus
+
+prometheus:
+  prometheusSpec:
+    replicas: 2
+    retention: 15d                 # 15 days on-disk; long-term in Thanos/Cortex if needed
+    retentionSize: "50GB"
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 100Gi
+    # Scrape Istio sidecar metrics — service-level RED metrics automatically
+    additionalScrapeConfigs:
+      - job_name: istio-mesh
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces:
+              names: [retail, istio-system, istio-ingress]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+            action: keep
+            regex: "true"
+    # Node selector — Prometheus is heavy, run on system nodes
+    nodeSelector:
+      role: system
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+        effect: NoSchedule
+
+alertmanager:
+  alertmanagerSpec:
+    replicas: 2
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          resources:
+            requests:
+              storage: 10Gi
+  config:
+    global:
+      slack_api_url: ""           # Set via K8s secret
+    route:
+      group_by: ['alertname', 'namespace']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      receiver: slack-platform
+      routes:
+        - match:
+            severity: critical
+          receiver: pagerduty-oncall
+          continue: true
+        - match:
+            severity: warning
+          receiver: slack-platform
+    receivers:
+      - name: slack-platform
+        slack_configs:
+          - channel: "#platform-alerts"
+            title: '[{{ .Status | toUpper }}] {{ .GroupLabels.alertname }}'
+            text: >-
+              {{ range .Alerts }}
+              *Namespace:* {{ .Labels.namespace }}
+              *Pod:* {{ .Labels.pod }}
+              *Summary:* {{ .Annotations.summary }}
+              {{ end }}
+      - name: pagerduty-oncall
+        pagerduty_configs:
+          - service_key: ""       # Set via K8s secret
+
+# Default Kubernetes alerts — fires on node not ready, pod crashloop, OOM, etc.
+defaultRules:
+  create: true
+  rules:
+    alertmanager: true
+    etcd: false           # EKS manages etcd — no access to these metrics
+    kubeProxy: false      # EKS manages kube-proxy internally
+    kubeScheduler: false  # EKS manages scheduler internally
+    node: true
+    pods: true
+    namespaces: true
+
+nodeExporter:
+  enabled: true           # Node-level metrics: CPU, memory, disk, network per EC2 instance
+
+kubeStateMetrics:
+  enabled: true           # K8s object metrics: deployment replicas, pod status, etc.

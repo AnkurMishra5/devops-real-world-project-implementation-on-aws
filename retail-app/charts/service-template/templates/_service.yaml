@@ -1,0 +1,21 @@
+{{- define "service-template.service" -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.service.name }}
+  namespace: {{ .Values.service.namespace | default "retail" }}
+  labels:
+    app: {{ .Values.service.name }}
+    app.kubernetes.io/name: {{ .Values.service.name }}
+spec:
+  # ClusterIP — all external traffic enters via Istio IngressGateway.
+  # No LoadBalancer type here — that would bypass the mesh.
+  type: ClusterIP
+  selector:
+    app: {{ .Values.service.name }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port | default 8080 }}
+      targetPort: http
+      protocol: TCP
+{{- end -}}

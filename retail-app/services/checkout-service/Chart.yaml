@@ -1,0 +1,10 @@
+apiVersion: v2
+name: checkout-service
+description: Checkout orchestrator — validates cart, applies offers, calls payment and order services.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: service-template
+    version: "1.4.0"
+    repository: "file://../../charts/service-template"

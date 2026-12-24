@@ -1,0 +1,28 @@
+﻿# Spot nodes — stateless, horizontally scaled, handles graceful termination.
+service:
+  name: analytics-ingestion-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 30
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/analytics-ingestion-service
+  tag: stable
+resources:
+  requests: { cpu: 300m, memory: 512Mi }
+  limits:   { cpu: 1500m, memory: 1Gi }
+hpa:
+  minReplicas: 3
+  maxReplicas: 40
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+pdb:
+  minAvailable: 1
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 20 }
+  readiness: { path: /ready,   initialDelaySeconds: 10 }
+serviceAccount:
+  roleArn: arn:aws:iam::123456789012:role/retailcorp-prod-eks-analytics-ingestion-service-role
+env:
+  - { name: OTEL_SERVICE_NAME, value: analytics-ingestion-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }
+  - { name: LOG_LEVEL, value: info }

@@ -1,0 +1,214 @@
+# ==============================================================================
+# ServiceEntry — External API egress whitelist
+#
+# WHY THIS IS REQUIRED:
+#   When Istio's outboundTrafficPolicy is REGISTRY_ONLY (production setting),
+#   pods CANNOT call any external hostname unless it is explicitly registered
+#   here as a ServiceEntry.
+#
+#   Without these ServiceEntries:
+#     payment-service → api.razorpay.com → CONNECTION REFUSED
+#     notification-service → email.ap-south-1.amazonaws.com → CONNECTION REFUSED
+#
+#   This is the correct production setting — unknown egress is blocked by default.
+#   Only explicitly approved external endpoints can be called.
+#   This prevents a compromised pod from calling an attacker's server.
+#
+# INTERVIEW EXPLANATION:
+#   "We set outboundTrafficPolicy to REGISTRY_ONLY in Istio. This means pods
+#    can only call external APIs that are explicitly registered as ServiceEntries.
+#    If a compromised pod tries to beacon out to an attacker's server, Istio
+#    drops the connection. We whitelist exactly the APIs each service needs:
+#    Razorpay for payments, SES for email, SNS for SMS, FCM for push."
+# ==============================================================================
+
+# ── Razorpay Payment Gateway ───────────────────────────────────────────────────
+# Called by: payment-service only
+# AuthorizationPolicy ensures only payment-service can call checkout-service
+# which then calls payment-service which calls Razorpay
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: razorpay-api
+  namespace: retail
+spec:
+  hosts:
+    - api.razorpay.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── AWS SES (email) ───────────────────────────────────────────────────────────
+# Called by: notification-service
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: aws-ses
+  namespace: retail
+spec:
+  hosts:
+    - email.ap-south-1.amazonaws.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── AWS SNS (SMS) ─────────────────────────────────────────────────────────────
+# Called by: notification-service
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: aws-sns
+  namespace: retail
+spec:
+  hosts:
+    - sns.ap-south-1.amazonaws.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── Firebase FCM (push notifications) ────────────────────────────────────────
+# Called by: notification-service
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: firebase-fcm
+  namespace: retail
+spec:
+  hosts:
+    - fcm.googleapis.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── AWS SageMaker (ML inference) ──────────────────────────────────────────────
+# Called by: recommendations-service, fraud-detection-service
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: aws-sagemaker
+  namespace: retail
+spec:
+  hosts:
+    - runtime.sagemaker.ap-south-1.amazonaws.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── AWS DynamoDB ──────────────────────────────────────────────────────────────
+# Called by: inventory-service, tracking-service, offers-service, wishlist-service
+# Note: in production add a VPC Endpoint for DynamoDB to avoid NAT Gateway costs
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: aws-dynamodb
+  namespace: retail
+spec:
+  hosts:
+    - dynamodb.ap-south-1.amazonaws.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── AWS S3 ────────────────────────────────────────────────────────────────────
+# Called by: product-import-service, analytics-ingestion-service, search-service
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: aws-s3
+  namespace: retail
+spec:
+  hosts:
+    - "*.s3.ap-south-1.amazonaws.com"
+    - s3.ap-south-1.amazonaws.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── AWS Kinesis Firehose ──────────────────────────────────────────────────────
+# Called by: analytics-ingestion-service
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: aws-kinesis-firehose
+  namespace: retail
+spec:
+  hosts:
+    - firehose.ap-south-1.amazonaws.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── AWS Secrets Manager ───────────────────────────────────────────────────────
+# Called by: all services that mount secrets via Secrets Store CSI
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: aws-secretsmanager
+  namespace: retail
+spec:
+  hosts:
+    - secretsmanager.ap-south-1.amazonaws.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── Delhivery (shipping carrier) ──────────────────────────────────────────────
+# Called by: shipping-service
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: delhivery-api
+  namespace: retail
+spec:
+  hosts:
+    - api.delhivery.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS
+---
+# ── BlueDart (shipping carrier) ──────────────────────────────────────────────
+# Called by: shipping-service
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: bluedart-api
+  namespace: retail
+spec:
+  hosts:
+    - api.bluedart.com
+  ports:
+    - number: 443
+      name: https
+      protocol: HTTPS
+  location: MESH_EXTERNAL
+  resolution: DNS

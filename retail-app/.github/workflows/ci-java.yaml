@@ -1,0 +1,192 @@
+# ==============================================================================
+# GitHub Actions CI — Java / Maven services (Spring Boot)
+# Used by: search-service, payment-service, pricing-service,
+#          loyalty-service, warehouse-service
+#
+# KEY DIFFERENCE from Go pipeline:
+#   Java uses Maven for build + test.
+#   SonarQube analysis is included here (you learned this in Jenkins).
+#   Maven dependency cache is critical — without it, every run downloads
+#   100+ JARs from Maven Central (~3 minutes extra per build).
+# ==============================================================================
+
+name: CI — Java Service
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/${{ github.event.repository.name }}/**'
+      - '.github/workflows/ci-java.yaml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/${{ github.event.repository.name }}/**'
+
+env:
+  AWS_REGION:     ap-south-1
+  ECR_REGISTRY:   123456789012.dkr.ecr.ap-south-1.amazonaws.com
+  ECR_REPOSITORY: retailcorp/${{ github.event.repository.name }}
+  JAVA_VERSION:   '17'
+
+jobs:
+  ci:
+    name: Build → Test → SonarQube → Trivy → Push → Deploy
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token:        write
+      contents:        write
+      pull-requests:   write
+      security-events: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # SonarQube needs full git history for blame annotations
+          fetch-depth: 0
+
+      # ── Set up JDK ────────────────────────────────────────────────────────────
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: temurin      # Eclipse Temurin — same as our Dockerfile base
+          cache: maven               # Cache ~/.m2/repository between runs
+
+      # ── Maven build + unit tests ──────────────────────────────────────────────
+      # Equivalent to Jenkins: stage('Build') + stage('UNIT TEST')
+      # -B               = batch mode (no interactive prompts)
+      # --no-transfer-progress = clean CI logs (no download progress spam)
+      # jacoco:report    = generate code coverage report (used by SonarQube)
+      - name: Build and test with Maven
+        working-directory: services/${{ github.event.repository.name }}
+        run: |
+          mvn clean verify \
+            -B \
+            --no-transfer-progress \
+            -Djacoco.output=file
+
+      # ── Checkstyle analysis ───────────────────────────────────────────────────
+      # Equivalent to Jenkins: stage('Checkstyle Analysis') { sh 'mvn checkstyle:checkstyle' }
+      - name: Checkstyle analysis
+        working-directory: services/${{ github.event.repository.name }}
+        run: mvn checkstyle:checkstyle -B --no-transfer-progress
+
+      # ── SonarQube / SonarCloud analysis ───────────────────────────────────────
+      # Equivalent to Jenkins: stage('Sonar Code Analysis') with sonar-scanner
+      # SonarQube checks: code smells, bugs, vulnerabilities, coverage thresholds
+      # SONAR_TOKEN is a repository secret — set in GitHub repo settings
+      - name: SonarQube analysis
+        working-directory: services/${{ github.event.repository.name }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: |
+          mvn sonar:sonar \
+            -B \
+            --no-transfer-progress \
+            -Dsonar.projectKey=retailcorp-${{ github.event.repository.name }} \
+            -Dsonar.projectName=${{ github.event.repository.name }} \
+            -Dsonar.host.url=${SONAR_HOST_URL} \
+            -Dsonar.login=${SONAR_TOKEN} \
+            -Dsonar.java.coveragePlugin=jacoco \
+            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
+            -Dsonar.junit.reportPaths=target/surefire-reports \
+            -Dsonar.checkstyle.reportPaths=target/checkstyle-result.xml
+
+      # ── SonarQube Quality Gate ────────────────────────────────────────────────
+      # Equivalent to Jenkins: stage('Quality Gate') { waitForQualityGate abortPipeline: true }
+      # Waits for SonarQube to finish analysis and checks if quality gate passed.
+      # Quality gate: coverage > 80%, no new critical bugs, no new critical vulnerabilities.
+      # Pipeline fails if quality gate fails.
+      - name: Wait for SonarQube Quality Gate
+        uses: sonarsource/sonarqube-quality-gate-action@master
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      # ── AWS auth ──────────────────────────────────────────────────────────────
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/retailcorp-github-actions-ecr-push
+          aws-region:     ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # ── Build Docker image ────────────────────────────────────────────────────
+      - name: Build Docker image
+        working-directory: services/${{ github.event.repository.name }}
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build \
+            -f ../../dockerfiles/Dockerfile.java \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
+            --label "git.commit=${{ github.sha }}" \
+            --label "git.branch=${{ github.ref_name }}" \
+            .
+
+      # ── Trivy scan ────────────────────────────────────────────────────────────
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref:      '${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}'
+          format:         'sarif'
+          output:         'trivy-results.sarif'
+          severity:       'CRITICAL,HIGH'
+          exit-code:      '1'
+          ignore-unfixed: true
+
+      - name: Upload Trivy SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+
+      # ── Push to ECR ───────────────────────────────────────────────────────────
+      - name: Push image to ECR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Clean up local Docker images
+        if: always()
+        run: docker rmi -f $(docker images -q) 2>/dev/null || true
+
+      # ── Update values-prod.yaml → GitOps trigger ─────────────────────────────
+      - name: Update image tag in values-prod.yaml
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_TAG:    ${{ github.sha }}
+          SERVICE_NAME: ${{ github.event.repository.name }}
+        run: |
+          git config --global user.email "ci-bot@retailcorp.in"
+          git config --global user.name  "RetailCorp CI Bot"
+          sed -i "s|tag:.*|tag: \"${IMAGE_TAG}\"|g" \
+            services/${SERVICE_NAME}/values-prod.yaml
+          git add services/${SERVICE_NAME}/values-prod.yaml
+          git commit -m "ci: update ${SERVICE_NAME} image to ${IMAGE_TAG} [skip ci]"
+          git push
+
+      # ── Slack notification ────────────────────────────────────────────────────
+      - name: Notify Slack
+        uses: slackapi/slack-github-action@v1.26.0
+        if: always()
+        with:
+          channel-id: 'platform-deployments'
+          slack-message: |
+            ${{ job.status == 'success' && ':white_check_mark:' || ':red_circle:' }} *${{ github.event.repository.name }}* CI ${{ job.status }}
+            Branch: `${{ github.ref_name }}`  Commit: `${{ github.sha }}`
+            <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Run>
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}

@@ -1,0 +1,29 @@
+# search-service — Java/Spring Boot. Spot nodes. CPU-intensive (query ranking).
+service:
+  name: search-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 45  # JVM needs more time to drain
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/search-service
+  tag: stable
+resources:
+  requests: { cpu: 500m, memory: 1Gi }
+  limits:   { cpu: 2000m, memory: 2Gi }
+hpa:
+  minReplicas: 2
+  maxReplicas: 20
+  targetCPUUtilization: 65   # JVM GC spikes — lower threshold
+  targetMemoryUtilization: 75
+pdb:
+  minAvailable: 1
+probes:
+  liveness:  { path: /actuator/health/liveness,  initialDelaySeconds: 60 }  # JVM slow start
+  readiness: { path: /actuator/health/readiness, initialDelaySeconds: 30 }
+serviceAccount:
+  roleArn: "arn:aws:iam::123456789012:role/retailcorp-prod-eks-search-service-role"  # Needs S3 for index snapshots
+env:
+  - { name: OPENSEARCH_ENDPOINT, secretRef: { name: opensearch-secret, key: endpoint } }
+  - { name: JAVA_OPTS, value: "-Xms512m -Xmx1536m -XX:+UseG1GC" }
+  - { name: OTEL_SERVICE_NAME, value: search-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }

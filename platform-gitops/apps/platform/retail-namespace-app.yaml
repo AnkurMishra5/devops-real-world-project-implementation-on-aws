@@ -1,0 +1,26 @@
+# Retail namespace governance — LimitRange, ResourceQuota, NetworkPolicies
+# sync-wave: -2 — must exist BEFORE any retail pods are deployed
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: retail-namespace-governance
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/retailcorp/platform-gitops
+    targetRevision: main
+    path: platform-components/retail-namespace
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: retail
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -1,0 +1,73 @@
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-all
+  namespace: retail
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec: {}
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-checkout-to-payment
+  namespace: retail
+spec:
+  selector:
+    matchLabels:
+      app: payment-service
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/retail/sa/checkout-service"]
+      to:
+        - operation:
+            methods: ["POST"]
+            paths: ["/v1/payments", "/v1/payments/*"]
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-payment-to-fraud
+  namespace: retail
+spec:
+  selector:
+    matchLabels:
+      app: fraud-detection-service
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/retail/sa/payment-service"]
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-order-to-inventory
+  namespace: retail
+spec:
+  selector:
+    matchLabels:
+      app: inventory-service
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/retail/sa/checkout-service"
+              - "cluster.local/ns/retail/sa/order-service"
+              - "cluster.local/ns/retail/sa/returns-service"
+              - "cluster.local/ns/retail/sa/warehouse-service"
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: retail
+spec:
+  rules:
+    - from:
+        - source:
+            namespaces: ["observability"]
+      to:
+        - operation:
+            methods: ["GET"]
+            paths: ["/metrics"]

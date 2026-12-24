@@ -1,0 +1,28 @@
+# ==============================================================================
+# PeerAuthentication — Cluster-wide STRICT mTLS
+#
+# This single resource enforces mTLS for EVERY pod-to-pod call across the
+# entire mesh. STRICT mode means:
+#   - Plain-text (non-mTLS) connections are REJECTED, not just preferred.
+#   - Every sidecar must present a valid X.509 certificate signed by Istio CA.
+#   - Istio CA rotates these certs automatically every 24 hours.
+#
+# In production this is the FIRST thing you apply after istiod is running.
+# Without it, sidecar injection works but mTLS is in PERMISSIVE mode (optional),
+# meaning a compromised pod could still make plain-text calls.
+#
+# INTERVIEWER EXPLANATION:
+#   "We enforced STRICT mTLS cluster-wide using a single PeerAuthentication
+#    resource in the root namespace (istio-system). This means every service
+#    communication is encrypted and authenticated by certificate, without any
+#    changes to application code. If a pod doesn't have an Istio sidecar — which
+#    we prevent via namespace labels — it cannot communicate with any mesh service."
+# ==============================================================================
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: istio-system  # istio-system namespace = applies cluster-wide
+spec:
+  mtls:
+    mode: STRICT

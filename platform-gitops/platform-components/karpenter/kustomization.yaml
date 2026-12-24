@@ -1,0 +1,18 @@
+# ==============================================================================
+# platform-components/karpenter/
+# This folder is the ArgoCD source for the karpenter Application.
+# It uses Kustomize to combine the EC2NodeClass and NodePool manifests
+# from platform-infra.
+#
+# ArgoCD syncs THIS folder. It renders the kustomization and applies
+# the resulting manifests to the cluster.
+# ==============================================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: karpenter
+
+resources:
+  - ec2nodeclass.yaml
+  - nodepool-ondemand.yaml
+  - nodepool-spot.yaml

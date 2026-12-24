@@ -1,0 +1,27 @@
+# VirtualService: payment-service
+# Payment is on on-demand nodes. Stricter timeout (10s) because payment
+# processors have their own timeouts and retrying a payment is dangerous
+# (could cause double-charge). retryOn excludes 5xx for payment — a failed
+# payment should surface immediately, not silently retry.
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: payment-service
+  namespace: retail
+spec:
+  hosts:
+    - payment-service
+  gateways:
+    - mesh
+  http:
+    - route:
+        - destination:
+            host: payment-service
+            port:
+              number: 8080
+            subset: stable
+      timeout: 10s
+      retries:
+        attempts: 1          # Payment: NO retries on 5xx — idempotency not guaranteed
+        perTryTimeout: 10s
+        retryOn: "connect-failure,reset"  # Only retry network-level failures

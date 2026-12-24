@@ -1,0 +1,164 @@
+# ==============================================================================
+# GitHub Actions CI — Python services (FastAPI)
+# Used by: recommendations-service, fraud-detection-service, product-import-service
+# ==============================================================================
+
+name: CI — Python Service
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/${{ github.event.repository.name }}/**'
+      - '.github/workflows/ci-python.yaml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/${{ github.event.repository.name }}/**'
+
+env:
+  AWS_REGION:     ap-south-1
+  ECR_REGISTRY:   123456789012.dkr.ecr.ap-south-1.amazonaws.com
+  ECR_REPOSITORY: retailcorp/${{ github.event.repository.name }}
+  PYTHON_VERSION: '3.11'
+
+jobs:
+  ci:
+    name: Lint → Test → Scan → Push → Deploy
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token:        write
+      contents:        write
+      pull-requests:   write
+      security-events: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: services/${{ github.event.repository.name }}/requirements.txt
+
+      - name: Install dependencies
+        working-directory: services/${{ github.event.repository.name }}
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-cov ruff bandit
+
+      # ── Ruff linting ──────────────────────────────────────────────────────────
+      # Ruff is 100x faster than flake8/pylint — written in Rust.
+      # Checks: unused imports, undefined variables, style issues.
+      - name: Lint with Ruff
+        working-directory: services/${{ github.event.repository.name }}
+        run: ruff check . --output-format=github
+
+      # ── Bandit security scan ──────────────────────────────────────────────────
+      # Bandit finds common Python security issues:
+      # hardcoded passwords, SQL injection risk, insecure hash functions, etc.
+      # Equivalent to Jenkins OWASP analysis but for Python source code.
+      - name: Security scan with Bandit
+        working-directory: services/${{ github.event.repository.name }}
+        run: |
+          bandit -r . \
+            -ll \
+            --exclude ./tests \
+            -f json \
+            -o bandit-report.json || true
+          cat bandit-report.json
+
+      # ── Unit tests with coverage ──────────────────────────────────────────────
+      - name: Run tests with pytest
+        working-directory: services/${{ github.event.repository.name }}
+        run: |
+          pytest tests/ \
+            -v \
+            --tb=short \
+            --cov=. \
+            --cov-report=term-missing \
+            --cov-fail-under=70
+
+      # ── AWS auth ──────────────────────────────────────────────────────────────
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/retailcorp-github-actions-ecr-push
+          aws-region:     ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # ── Build Docker image ────────────────────────────────────────────────────
+      - name: Build Docker image
+        working-directory: services/${{ github.event.repository.name }}
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build \
+            -f ../../dockerfiles/Dockerfile.python \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG \
+            -t $ECR_REGISTRY/$ECR_REPOSITORY:latest \
+            --label "git.commit=${{ github.sha }}" \
+            .
+
+      # ── Trivy scan ────────────────────────────────────────────────────────────
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref:      '${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}'
+          format:         'sarif'
+          output:         'trivy-results.sarif'
+          severity:       'CRITICAL,HIGH'
+          exit-code:      '1'
+          ignore-unfixed: true
+
+      - name: Upload Trivy SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+
+      # ── Push to ECR ───────────────────────────────────────────────────────────
+      - name: Push image to ECR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Clean up local Docker images
+        if: always()
+        run: docker rmi -f $(docker images -q) 2>/dev/null || true
+
+      # ── Update values-prod.yaml ───────────────────────────────────────────────
+      - name: Update image tag in values-prod.yaml
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_TAG:    ${{ github.sha }}
+          SERVICE_NAME: ${{ github.event.repository.name }}
+        run: |
+          git config --global user.email "ci-bot@retailcorp.in"
+          git config --global user.name  "RetailCorp CI Bot"
+          sed -i "s|tag:.*|tag: \"${IMAGE_TAG}\"|g" \
+            services/${SERVICE_NAME}/values-prod.yaml
+          git add services/${SERVICE_NAME}/values-prod.yaml
+          git commit -m "ci: update ${SERVICE_NAME} image to ${IMAGE_TAG} [skip ci]"
+          git push
+
+      - name: Notify Slack
+        uses: slackapi/slack-github-action@v1.26.0
+        if: always()
+        with:
+          channel-id: 'platform-deployments'
+          slack-message: |
+            ${{ job.status == 'success' && ':white_check_mark:' || ':red_circle:' }} *${{ github.event.repository.name }}* CI ${{ job.status }}
+            Commit: `${{ github.sha }}` by ${{ github.actor }}
+            <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Run>
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}

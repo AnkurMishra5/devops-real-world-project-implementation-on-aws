@@ -1,0 +1,17 @@
+# Let's Encrypt STAGING — use this for testing cert-manager configuration.
+# Certificates issued here are NOT trusted by browsers but have high rate limits.
+# Switch issuerRef in Certificate resources to letsencrypt-prod when ready.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: platform-engineering@retailcorp.in
+    privateKeySecretRef:
+      name: letsencrypt-staging-account-key
+    solvers:
+      - dns01:
+          route53:
+            region: ap-south-1

@@ -1,0 +1,37 @@
+# VirtualService: catalog-service
+# Demonstrates canary deployment pattern — 95% stable, 5% canary.
+# When releasing a new version:
+#   1. Deploy canary pods (tagged with version: v2)
+#   2. Shift 5% traffic here and monitor error rate in Grafana
+#   3. Gradually increase to 25% → 50% → 100% over hours/days
+#   4. When stable at 100%, remove canary subset and update stable
+# This is how production deploys happen with zero downtime and controlled risk.
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: catalog-service
+  namespace: retail
+spec:
+  hosts:
+    - catalog-service
+  gateways:
+    - mesh
+  http:
+    - route:
+        - destination:
+            host: catalog-service
+            port:
+              number: 8080
+            subset: stable
+          weight: 95
+        - destination:
+            host: catalog-service
+            port:
+              number: 8080
+            subset: canary
+          weight: 5
+      timeout: 5s
+      retries:
+        attempts: 3
+        perTryTimeout: 2s
+        retryOn: "5xx,reset,connect-failure"

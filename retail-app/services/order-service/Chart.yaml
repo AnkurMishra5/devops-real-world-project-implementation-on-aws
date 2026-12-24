@@ -1,0 +1,10 @@
+apiVersion: v2
+name: order-service
+description: Order lifecycle management — create, track, cancel orders. Aurora PostgreSQL backed.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: service-template
+    version: "1.4.0"
+    repository: "file://../../charts/service-template"

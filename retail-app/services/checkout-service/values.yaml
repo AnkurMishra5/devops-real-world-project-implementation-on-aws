@@ -1,0 +1,33 @@
+# checkout-service — Go. ON-DEMAND nodes (payment path — spot interruption unacceptable).
+# Calls: cart-service, pricing-service, payment-service, order-service, inventory-service.
+service:
+  name: checkout-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 60  # Long — in-flight checkouts must complete
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/checkout-service
+  tag: stable
+resources:
+  requests: { cpu: 300m, memory: 512Mi }
+  limits:   { cpu: 1500m, memory: 1Gi }
+hpa:
+  minReplicas: 3
+  maxReplicas: 25
+  targetCPUUtilization: 60
+  targetMemoryUtilization: 75
+pdb:
+  minAvailable: 2       # Critical path — always keep 2 up
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 20 }
+  readiness: { path: /ready,   initialDelaySeconds: 10 }
+serviceAccount:
+  roleArn: "arn:aws:iam::123456789012:role/retailcorp-prod-eks-checkout-service-role"  # SQS for order events
+env:
+  - { name: PAYMENT_SERVICE_URL,   value: "http://payment-service:8080"   }
+  - { name: ORDER_SERVICE_URL,     value: "http://order-service:8080"     }
+  - { name: INVENTORY_SERVICE_URL, value: "http://inventory-service:8080" }
+  - { name: PRICING_SERVICE_URL,   value: "http://pricing-service:8080"   }
+  - { name: ORDER_EVENTS_QUEUE,    value: "retailcorp-prod-order-events"  }
+  - { name: OTEL_SERVICE_NAME,     value: checkout-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }

@@ -1,0 +1,29 @@
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: catalog-service
+  namespace: retail
+spec:
+  hosts:
+    - catalog-service
+  gateways:
+    - mesh
+  http:
+    - route:
+        - destination:
+            host: catalog-service
+            port:
+              number: 8080
+            subset: stable
+          weight: 95
+        - destination:
+            host: catalog-service
+            port:
+              number: 8080
+            subset: canary
+          weight: 5
+      timeout: 5s
+      retries:
+        attempts: 3
+        perTryTimeout: 2s
+        retryOn: "5xx,reset,connect-failure"

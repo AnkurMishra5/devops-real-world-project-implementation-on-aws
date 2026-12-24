@@ -1,0 +1,29 @@
+# Istio Application — sync-wave: -4 (after Karpenter, before workloads)
+# Namespace injection must be active before retail pods start.
+# If Istio starts after pods, those pods have no sidecar — mTLS breaks.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istio
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/retailcorp/platform-gitops
+    targetRevision: main
+    path: platform-components/istio
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: istio-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true    # Required — Istio CRDs are large
+      - Replace=false           # Never replace CRDs — patch only

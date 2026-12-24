@@ -1,0 +1,10 @@
+apiVersion: v2
+name: search-service
+description: Full-text product search powered by OpenSearch. Handles autocomplete, faceted filtering, ranking.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: service-template
+    version: "1.4.0"
+    repository: "file://../../charts/service-template"

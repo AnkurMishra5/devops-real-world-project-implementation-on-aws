@@ -1,0 +1,51 @@
+# ==============================================================================
+# ROOT APPLICATION — App of Apps pattern
+#
+# This is the SINGLE Application you apply manually (once, via kubectl) to
+# bootstrap the entire platform. After this, ArgoCD manages itself and
+# everything else purely from Git.
+#
+# HOW IT WORKS:
+#   This Application points to platform-gitops/apps/ folder.
+#   That folder contains individual Application manifests for every service
+#   and platform component. ArgoCD syncs them all, creating those Applications,
+#   which in turn sync their respective Helm charts.
+#
+# BOOTSTRAP COMMAND (run once to start everything):
+#   kubectl apply -n argocd -f platform-gitops/apps/root-app.yaml
+#
+# INTERVIEW EXPLANATION:
+#   "We bootstrap the entire platform with a single kubectl apply. After that,
+#    every change is a Git commit. Adding a new microservice means adding one
+#    Application manifest to this folder and pushing to Git. ArgoCD picks it up
+#    within 3 minutes (default reconciliation interval) and deploys it.
+#    We never run kubectl apply manually in production."
+# ==============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root-app
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"  # Sync this FIRST before all child apps
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+
+  source:
+    repoURL: https://github.com/retailcorp/platform-gitops
+    targetRevision: main
+    path: apps                  # Watch the apps/ folder in this repo
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+
+  syncPolicy:
+    automated:
+      prune: true               # Remove Application resources deleted from Git
+      selfHeal: true            # Re-sync if someone manually edits an Application
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true    # Required for large CRDs (Istio, Karpenter)

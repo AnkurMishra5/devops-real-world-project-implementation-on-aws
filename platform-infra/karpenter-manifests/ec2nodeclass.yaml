@@ -1,0 +1,76 @@
+# ==============================================================================
+# EC2NodeClass — RetailCorp Production
+#
+# This defines HOW Karpenter provisions EC2 instances:
+# which AMI, which IAM role, which subnets, which security groups, disk config.
+#
+# SUBNET SELECTION (critical for security):
+#   We use TWO tags to filter subnets:
+#   1. kubernetes.io/cluster/<name> = owned  → narrows to this cluster's subnets
+#   2. karpenter.sh/discovery = <name>       → further narrows to APP-TIER only
+#   The public subnets have the first tag but NOT the second.
+#   Result: Karpenter ONLY provisions nodes in private app-tier subnets.
+#   Without this, Karpenter could accidentally launch nodes with public IPs.
+#
+# SECURITY GROUP SELECTION:
+#   The cluster security group is auto-tagged with the cluster name by EKS.
+#   Karpenter finds it via this tag. All Karpenter nodes join this SG,
+#   which already has the inbound rules for kubelet, CNI, and control plane.
+#
+# IMDS (Instance Metadata Service):
+#   httpTokens: required → enforces IMDSv2 (token-based). Prevents SSRF attacks
+#   from compromised pods trying to steal instance credentials via IMDS v1.
+#   httpPutResponseHopLimit: 1 → containers cannot reach IMDS at all (hop limit
+#   drops to 0 inside a container), only the host EC2 can. Hardened default.
+# ==============================================================================
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: retailcorp-prod
+  annotations:
+    # Document the last reviewed date — treat security configs like code
+    reviewed-by: "platform-engineering"
+    reviewed-date: "2026-01-01"
+spec:
+  # EKS-optimized Amazon Linux 2023 — AWS maintains security patches
+  amiFamily: AL2023
+  amiSelectorTerms:
+    - alias: al2023@latest
+
+  # Node IAM role — dynamically resolved, no hardcoded account IDs
+  # In production this comes from Terraform output: karpenter_node_role_name
+  role: "retailcorp-prod-eks-karpenter-node-role"
+
+  # App-tier subnets only — private, no public IPs
+  subnetSelectorTerms:
+    - tags:
+        kubernetes.io/cluster/retailcorp-prod-eks: "owned"
+        karpenter.sh/discovery: "retailcorp-prod-eks"
+
+  # EKS-managed cluster security group
+  securityGroupSelectorTerms:
+    - tags:
+        kubernetes.io/cluster/retailcorp-prod-eks: "owned"
+
+  tags:
+    karpenter.sh/discovery: "retailcorp-prod-eks"
+    Environment: "prod"
+    ManagedBy: "karpenter"
+
+  # EBS root volume — gp3 is cheaper and faster than gp2
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 50Gi      # 50GB — enough for container images + logs
+        volumeType: gp3
+        iops: 3000            # gp3 baseline — no extra cost
+        throughput: 125       # MiB/s — gp3 baseline
+        encrypted: true       # Encrypt at rest — required for PCI-DSS, SOC2
+        deleteOnTermination: true
+
+  # IMDSv2 enforcement — security hardening
+  metadataOptions:
+    httpEndpoint: enabled
+    httpProtocolIPv6: disabled
+    httpTokens: required        # IMDSv2 only
+    httpPutResponseHopLimit: 1  # Containers cannot reach IMDS — only host EC2

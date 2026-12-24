@@ -1,0 +1,29 @@
+﻿# ==============================================================================
+# values-prod.yaml — auth-service
+# Production overrides. This file is updated by CI (image tag only).
+# All other values are intentional — change via PR + Atlantis review.
+# ==============================================================================
+
+# CI bot updates this line on every successful main branch build
+# Format: git SHA (e.g. a3f9c12b8d1e2f4a5b6c7d8e9f0a1b2c3d4e5f6)
+image:
+  tag: "latest"   # CI overwrites this with git SHA on every build
+
+# ON-DEMAND: payment/order-critical path — spot interruption not acceptable
+hpa:
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+
+resources:
+  requests:
+    cpu:    500m
+    memory: 768Mi
+  limits:
+    cpu:    2000m
+    memory: 1500Mi
+
+# PDB: always keep at least 1 pod during node drain/Karpenter consolidation
+pdb:
+  minAvailable: 1

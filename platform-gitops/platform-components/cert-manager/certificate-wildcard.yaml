@@ -1,0 +1,46 @@
+# ==============================================================================
+# Certificate — *.retailcorp.in wildcard
+#
+# This is the main TLS certificate for the entire platform.
+# One wildcard cert covers all subdomains:
+#   app.retailcorp.in       → Istio IngressGateway (user traffic)
+#   argocd.retailcorp.in    → ArgoCD UI
+#   grafana.retailcorp.in   → Grafana UI
+#   atlantis.retailcorp.in  → Atlantis PR automation
+#
+# cert-manager stores the issued cert as the Secret named "retailcorp-tls-secret"
+# in the istio-ingress namespace. That is the same Secret referenced in gateway.yaml:
+#   tls:
+#     credentialName: retailcorp-tls-secret
+#
+# AUTO-RENEWAL:
+#   cert-manager checks expiry every hour.
+#   30 days before expiry → starts renewal process automatically.
+#   New cert issued → Secret updated → Istio reloads cert without restart.
+#   Zero human involvement. Zero 3am pages.
+# ==============================================================================
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: retailcorp-wildcard-tls
+  namespace: istio-ingress   # Must be in the same namespace as the Secret consumer (Istio)
+spec:
+  secretName: retailcorp-tls-secret   # Name of the K8s Secret to create/update
+
+  issuerRef:
+    name: letsencrypt-prod    # Use staging first, switch to prod after testing
+    kind: ClusterIssuer
+
+  # Wildcard covers all subdomains
+  dnsNames:
+    - "retailcorp.in"
+    - "*.retailcorp.in"
+
+  # Request cert 30 days before expiry (Let's Encrypt certs last 90 days)
+  renewBefore: 720h   # 30 days
+
+  # Private key configuration
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    rotationPolicy: Always   # Generate new private key on every renewal (more secure)

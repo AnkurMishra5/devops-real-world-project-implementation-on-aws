@@ -1,0 +1,28 @@
+﻿# Spot nodes — stateless, horizontally scaled, handles graceful termination.
+service:
+  name: wishlist-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 15
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/wishlist-service
+  tag: stable
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: 500m, memory: 256Mi }
+hpa:
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+pdb:
+  minAvailable: 1
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 20 }
+  readiness: { path: /ready,   initialDelaySeconds: 10 }
+serviceAccount:
+  roleArn: ""
+env:
+  - { name: OTEL_SERVICE_NAME, value: wishlist-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }
+  - { name: LOG_LEVEL, value: info }

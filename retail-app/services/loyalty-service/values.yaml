@@ -1,0 +1,28 @@
+﻿# Spot nodes — stateless, horizontally scaled, handles graceful termination.
+service:
+  name: loyalty-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 45
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/loyalty-service
+  tag: stable
+resources:
+  requests: { cpu: 300m, memory: 512Mi }
+  limits:   { cpu: 1500m, memory: 1Gi }
+hpa:
+  minReplicas: 2
+  maxReplicas: 15
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+pdb:
+  minAvailable: 1
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 20 }
+  readiness: { path: /ready,   initialDelaySeconds: 10 }
+serviceAccount:
+  roleArn: ""
+env:
+  - { name: OTEL_SERVICE_NAME, value: loyalty-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }
+  - { name: LOG_LEVEL, value: info }

@@ -1,0 +1,29 @@
+# inventory-service — Go. ON-DEMAND. DynamoDB for sub-ms stock lookups.
+service:
+  name: inventory-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 30
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/inventory-service
+  tag: stable
+resources:
+  requests: { cpu: 200m, memory: 256Mi }
+  limits:   { cpu: 1000m, memory: 512Mi }
+hpa:
+  minReplicas: 3
+  maxReplicas: 25
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+pdb:
+  minAvailable: 2
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 15 }
+  readiness: { path: /ready,   initialDelaySeconds: 5  }
+serviceAccount:
+  roleArn: "arn:aws:iam::123456789012:role/retailcorp-prod-eks-inventory-service-role"
+env:
+  - { name: DYNAMODB_TABLE_STOCK,     value: "retailcorp-prod-inventory"  }
+  - { name: AWS_REGION,               value: "ap-south-1"                 }
+  - { name: OTEL_SERVICE_NAME,        value: inventory-service            }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }

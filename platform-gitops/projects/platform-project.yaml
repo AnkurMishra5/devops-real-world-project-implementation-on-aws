@@ -1,0 +1,48 @@
+# AppProject: platform
+# Used by platform-engineering team for infrastructure components:
+# Karpenter, Istio, ArgoCD itself, Observability stack.
+# Only platform-engineering group has access — not retail developers.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: "Platform-engineering managed components — infra namespaces"
+
+  sourceRepos:
+    - "https://github.com/retailcorp/platform-gitops"
+    - "https://github.com/retailcorp/platform-infra"
+
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+    - server: https://kubernetes.default.svc
+      namespace: karpenter
+    - server: https://kubernetes.default.svc
+      namespace: istio-system
+    - server: https://kubernetes.default.svc
+      namespace: istio-ingress
+    - server: https://kubernetes.default.svc
+      namespace: observability
+    - server: https://kubernetes.default.svc
+      namespace: external-dns
+    - server: https://kubernetes.default.svc
+      namespace: cert-manager
+
+  # Platform project CAN manage cluster-scoped resources (CRDs, ClusterRoles, etc.)
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+
+  roles:
+    - name: platform-admin
+      description: "Full access to platform project"
+      policies:
+        - p, proj:platform:platform-admin, applications, *, platform/*, allow
+      groups:
+        - retailcorp:platform-engineering

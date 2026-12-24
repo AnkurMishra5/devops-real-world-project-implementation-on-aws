@@ -1,0 +1,27 @@
+# DestinationRule: payment-service
+# Payment gets tighter connection pool limits (fewer concurrent requests)
+# because each payment call holds a lock on the payment processor.
+# Outlier detection is more aggressive — 3 consecutive failures, not 5.
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: payment-service
+  namespace: retail
+spec:
+  host: payment-service
+  trafficPolicy:
+    loadBalancer:
+      simple: ROUND_ROBIN
+    connectionPool:
+      http:
+        http2MaxRequests: 200     # Payment processor limits concurrent transactions
+        http1MaxPendingRequests: 20
+    outlierDetection:
+      consecutive5xxErrors: 3    # More aggressive — payment failures are critical
+      interval: 30s
+      baseEjectionTime: 5m
+      maxEjectionPercent: 30     # Keep 70% of pods always available for payments
+  subsets:
+    - name: stable
+      labels:
+        version: stable

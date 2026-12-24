@@ -1,0 +1,44 @@
+# ==============================================================================
+# Istio Gateway — External entry point for the retail platform
+#
+# The Gateway resource configures the Ingress Gateway proxy to accept traffic
+# on specific ports/protocols. It's the Istio equivalent of an Nginx listener.
+# VirtualService resources then route that traffic to specific services.
+#
+# PORTS:
+#   80  → HTTP, immediately redirected to HTTPS via VirtualService HTTPRedirect
+#   443 → HTTPS with TLS termination at the gateway
+#
+# TLS:
+#   credentialName references a Kubernetes secret in the istio-ingress namespace
+#   containing the TLS cert and key. In production this secret is managed by
+#   cert-manager (which auto-renews from Let's Encrypt or ACM Private CA).
+# ==============================================================================
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: retailcorp-gateway
+  namespace: istio-ingress
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - "*.retailcorp.in"
+      tls:
+        # Redirect all HTTP to HTTPS — no plain-text from external clients
+        httpsRedirect: true
+
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      hosts:
+        - "*.retailcorp.in"
+      tls:
+        mode: SIMPLE           # TLS terminated at gateway (not passthrough)
+        credentialName: retailcorp-tls-secret  # K8s Secret with cert + key

@@ -1,0 +1,28 @@
+﻿# Spot nodes — stateless, horizontally scaled, handles graceful termination.
+service:
+  name: tracking-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 20
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/tracking-service
+  tag: stable
+resources:
+  requests: { cpu: 150m, memory: 256Mi }
+  limits:   { cpu: 750m, memory: 512Mi }
+hpa:
+  minReplicas: 2
+  maxReplicas: 20
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+pdb:
+  minAvailable: 1
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 20 }
+  readiness: { path: /ready,   initialDelaySeconds: 10 }
+serviceAccount:
+  roleArn: arn:aws:iam::123456789012:role/retailcorp-prod-eks-tracking-service-role
+env:
+  - { name: OTEL_SERVICE_NAME, value: tracking-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }
+  - { name: LOG_LEVEL, value: info }

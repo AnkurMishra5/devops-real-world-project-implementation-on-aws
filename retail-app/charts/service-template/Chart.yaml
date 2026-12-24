@@ -1,0 +1,9 @@
+apiVersion: v2
+name: service-template
+description: |
+  Shared Helm library chart used by all RetailCorp microservices.
+  Contains reusable templates for Deployment, Service, HPA, PDB,
+  ServiceAccount, and NetworkPolicy. Each service chart depends on
+  this library and passes its own values.yaml.
+type: library
+version: 1.4.0

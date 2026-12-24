@@ -1,0 +1,64 @@
+# ==============================================================================
+# ui — RetailCorp storefront
+# Node.js SSR + React. Stateless. Spot nodes. High replica count.
+# Primary entry point for all end-user traffic via Istio IngressGateway.
+# ==============================================================================
+
+service:
+  name: ui
+  namespace: retail
+  port: 8080
+  metricsPort: 9090
+  terminationGracePeriodSeconds: 30
+
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/ui
+  tag: stable   # Overridden by CI pipeline with git SHA: e.g. a3f9c12
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+hpa:
+  minReplicas: 3        # 3 AZs — at least 1 per AZ at all times
+  maxReplicas: 50       # Flash sale / Diwali traffic spike headroom
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+
+pdb:
+  minAvailable: 2       # Always keep 2 pods — single pod means 0 redundancy
+
+probes:
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 20
+  readiness:
+    path: /ready
+    initialDelaySeconds: 10
+
+serviceAccount:
+  roleArn: ""   # UI does not call AWS APIs directly — no IAM role needed
+
+env:
+  - name: NODE_ENV
+    value: production
+  - name: CATALOG_SERVICE_URL
+    value: http://catalog-service:8080
+  - name: CART_SERVICE_URL
+    value: http://cart-service:8080
+  - name: SEARCH_SERVICE_URL
+    value: http://search-service:8080
+  - name: RECOMMENDATIONS_SERVICE_URL
+    value: http://recommendations-service:8080
+  - name: AUTH_SERVICE_URL
+    value: http://auth-service:8080
+  - name: LOG_LEVEL
+    value: info
+  - name: OTEL_EXPORTER_OTLP_ENDPOINT
+    value: http://otel-collector.observability.svc.cluster.local:4318
+  - name: OTEL_SERVICE_NAME
+    value: ui

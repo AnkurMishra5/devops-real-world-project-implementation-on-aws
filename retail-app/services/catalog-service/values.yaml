@@ -1,0 +1,32 @@
+# catalog-service — Go service. Spot nodes. Read-heavy (product browsing).
+# Aurora MySQL (data tier), ElastiCache Redis for product cache.
+service:
+  name: catalog-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 30
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/catalog-service
+  tag: stable
+resources:
+  requests: { cpu: 200m, memory: 256Mi }
+  limits:   { cpu: 1000m, memory: 512Mi }
+hpa:
+  minReplicas: 3
+  maxReplicas: 40
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+pdb:
+  minAvailable: 2
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 15 }
+  readiness: { path: /ready,   initialDelaySeconds: 5  }
+serviceAccount:
+  roleArn: ""  # Reads DB credentials from Secrets Manager via Secrets Store CSI
+env:
+  - { name: DB_HOST,          secretRef: { name: catalog-db-secret, key: host } }
+  - { name: DB_PASSWORD,      secretRef: { name: catalog-db-secret, key: password } }
+  - { name: REDIS_ADDR,       value: "retailcorp-prod-cache.xxxxxx.0001.aps1.cache.amazonaws.com:6379" }
+  - { name: LOG_LEVEL,        value: info }
+  - { name: OTEL_SERVICE_NAME, value: catalog-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability.svc.cluster.local:4318" }

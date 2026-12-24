@@ -1,0 +1,67 @@
+# ==============================================================================
+# MULTI-STAGE DOCKERFILE — Python services (FastAPI)
+# Used by: recommendations-service, fraud-detection-service, product-import-service
+#
+# WHY python:3.11-slim NOT python:3.11:
+#   python:3.11 (full) = 920MB — includes compilers, build tools, docs
+#   python:3.11-slim   = 125MB — minimal Debian, only Python runtime
+#   We build wheels in stage 1 (needs compilers), copy only wheels to stage 2.
+#
+# WHY WHEELS:
+#   pip install compiles some packages (numpy, pandas) from C source.
+#   This needs gcc, make, etc. — which we don't want in the final image.
+#   We build .whl files in stage 1, then pip install --no-build-isolation
+#   in stage 2 (no compilation needed, just unzip the wheel).
+# ==============================================================================
+
+# ── STAGE 1: BUILD WHEELS ─────────────────────────────────────────────────────
+FROM python:3.11-slim AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+
+# Copy requirements first — layer cache on pip install
+COPY requirements.txt .
+
+# Build wheels for all dependencies
+# --wheel-dir = output location
+# --no-cache-dir = don't waste space caching downloads
+RUN pip wheel --no-cache-dir --wheel-dir /build/wheels -r requirements.txt
+
+# ── STAGE 2: RUNTIME ──────────────────────────────────────────────────────────
+FROM python:3.11-slim AS runtime
+
+# Create non-root user
+RUN groupadd -r appgroup && useradd -r -g appgroup appuser
+
+WORKDIR /app
+
+# Copy pre-built wheels from stage 1 — no compilation needed here
+COPY --from=builder /build/wheels /wheels
+COPY requirements.txt .
+
+# Install from local wheels — no internet access needed, no compiler needed
+RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.txt \
+    && rm -rf /wheels
+
+# Copy application source
+COPY --chown=appuser:appgroup . .
+
+USER appuser
+
+EXPOSE 8080
+
+# uvicorn: production ASGI server for FastAPI
+# --workers 4   = 4 worker processes (use CPU cores)
+# --loop uvloop = fast async event loop (C implementation of asyncio)
+# --access-log  = structured access logs → picked up by Fluent Bit
+CMD ["uvicorn", "main:app", \
+     "--host", "0.0.0.0", \
+     "--port", "8080", \
+     "--workers", "4", \
+     "--loop", "uvloop", \
+     "--access-log"]

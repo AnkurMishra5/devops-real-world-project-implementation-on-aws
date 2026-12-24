@@ -1,0 +1,92 @@
+# ==============================================================================
+# AppProject: retail
+#
+# AppProjects are ArgoCD's RBAC boundary. They control:
+# - Which Git repositories ArgoCD will pull from (sourceRepos)
+# - Which clusters and namespaces ArgoCD will deploy to (destinations)
+# - Which Kubernetes resource types are allowed/denied
+# - Which roles can interact with this project (roles)
+#
+# WHY THIS MATTERS:
+#   Without AppProjects, any ArgoCD Application could deploy anything to any
+#   namespace. If a developer's credentials are compromised, the attacker
+#   could create an Application that deploys a malicious pod into kube-system.
+#   AppProjects prevent this by enforcing destination restrictions at the
+#   ArgoCD control-plane level, independent of Kubernetes RBAC.
+#
+# INTERVIEW EXPLANATION:
+#   "We scoped each team's deployment access through ArgoCD AppProjects.
+#    The retail project only allows deployments to the retail namespace in the
+#    prod cluster. The platform team has a separate project for kube-system,
+#    argocd, and observability namespaces. This means a retail developer cannot
+#    accidentally or maliciously deploy into platform namespaces."
+# ==============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: retail
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: "RetailCorp e-commerce microservices — retail namespace only"
+
+  # Only these repos can be sources for Applications in this project
+  sourceRepos:
+    - "https://github.com/retailcorp/retail-app"
+    - "https://github.com/retailcorp/platform-gitops"
+
+  # Only these cluster+namespace combos are valid deployment targets
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: retail
+
+  # Allow all standard app resources, but block cluster-scoped dangerous resources
+  clusterResourceWhitelist: []  # No cluster-scoped resources for retail team
+
+  namespaceResourceWhitelist:
+    - group: "apps"
+      kind: Deployment
+    - group: "apps"
+      kind: ReplicaSet
+    - group: "autoscaling"
+      kind: HorizontalPodAutoscaler
+    - group: "policy"
+      kind: PodDisruptionBudget
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Secret
+    - group: "networking.istio.io"
+      kind: VirtualService
+    - group: "networking.istio.io"
+      kind: DestinationRule
+    - group: "security.istio.io"
+      kind: AuthorizationPolicy
+
+  # Roles — maps to ArgoCD RBAC policy in argocd-cm
+  roles:
+    - name: retail-developer
+      description: "Can sync and view retail project applications"
+      policies:
+        - p, proj:retail:retail-developer, applications, sync, retail/*, allow
+        - p, proj:retail:retail-developer, applications, get, retail/*, allow
+      groups:
+        - retailcorp:retail-backend
+        - retailcorp:retail-frontend
+
+  # Sync windows — prevent deployments during IST peak hours without approval
+  syncWindows:
+    - kind: deny
+      schedule: "0 13 * * 1-5"   # UTC 13:00 Mon-Fri = IST 18:30 (evening peak)
+      duration: 2h
+      applications: ["*"]
+      manualSync: true            # manualSync: true = platform-engineering can override
+    - kind: allow
+      schedule: "0 1 * * *"      # UTC 01:00 daily = IST 06:30 (early morning)
+      duration: 4h
+      applications: ["*"]

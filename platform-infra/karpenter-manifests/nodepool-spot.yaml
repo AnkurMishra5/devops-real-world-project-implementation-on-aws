@@ -1,0 +1,91 @@
+# ==============================================================================
+# NodePool: spot — RetailCorp Production
+#
+# WHO LANDS HERE:
+#   Stateless, horizontally-scaled services that handle spot interruptions
+#   gracefully via PodDisruptionBudgets and multiple replicas.
+#   Examples: ui, catalog, search, recommendations, notifications,
+#             analytics-ingestion, reviews, pricing, wishlist.
+#
+# COST SAVING:
+#   Spot instances cost 60-80% less than on-demand for the same instance type.
+#   For a cluster running 100 vCPUs of stateless workloads, this saves
+#   approximately ₹1.5-2L/month on compute alone.
+#
+# SPOT INTERRUPTION HANDLING:
+#   Karpenter listens to SQS (fed by EventBridge) for 2-minute interruption
+#   warnings. When one arrives, Karpenter:
+#   1. Cordons the node (no new pods)
+#   2. Sends SIGTERM to pods (graceful shutdown)
+#   3. Waits for terminationGracePeriodSeconds
+#   4. Sends SIGKILL if still running
+#   5. Schedules replacement pods on new nodes
+#   This means: if your pods handle SIGTERM correctly and you have
+#   PodDisruptionBudgets, spot interruptions are transparent to users.
+#
+# INSTANCE DIVERSITY (key for spot availability):
+#   Using 4 instance families instead of 1 means AWS has more capacity pools
+#   to draw from. If m6i.xlarge spot is exhausted, Karpenter picks c6i.xlarge
+#   or m5.xlarge automatically. This dramatically reduces interruption risk.
+#
+# WEIGHT: 100
+#   Higher than on-demand (50), so Karpenter prefers spot for all pods
+#   that don't have an explicit on-demand requirement.
+# ==============================================================================
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: spot
+spec:
+  template:
+    metadata:
+      labels:
+        node.kubernetes.io/nodepool: "spot"
+        billing/capacity-type: "spot"
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: retailcorp-prod
+
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+
+        - key: kubernetes.io/os
+          operator: In
+          values: ["linux"]
+
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot"]
+
+        # Diverse instance families = more capacity pools = fewer interruptions
+        - key: karpenter.k8s.aws/instance-family
+          operator: In
+          values: ["m6i", "c6i", "m5", "c5", "m6a", "c6a"]
+
+        - key: karpenter.k8s.aws/instance-size
+          operator: In
+          values: ["large", "xlarge", "2xlarge"]
+
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["ap-south-1a", "ap-south-1b", "ap-south-1c"]
+
+  limits:
+    cpu: "400"
+    memory: "1600Gi"
+
+  weight: 100
+
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
+    budgets:
+      - nodes: "10%"
+      # During business hours (IST 9am-11pm = UTC 03:30-17:30), be more conservative
+      - schedule: "30 3 * * 1-5"   # Mon-Fri 9am IST
+        duration: 14h
+        nodes: "5%"                 # Only disrupt 5% during peak hours

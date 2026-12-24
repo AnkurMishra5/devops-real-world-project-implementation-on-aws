@@ -1,0 +1,9 @@
+{{ include "service-template.serviceaccount" . }}
+---
+{{ include "service-template.service" . }}
+---
+{{ include "service-template.deployment" . }}
+---
+{{ include "service-template.hpa" . }}
+---
+{{ include "service-template.pdb" . }}

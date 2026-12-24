@@ -1,0 +1,168 @@
+{{- define "service-template.deployment" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Values.service.name }}
+  namespace: {{ .Values.service.namespace | default "retail" }}
+  labels:
+    app: {{ .Values.service.name }}
+    version: {{ .Values.image.tag | default "stable" }}
+    app.kubernetes.io/name: {{ .Values.service.name }}
+    app.kubernetes.io/version: {{ .Values.image.tag | default "latest" }}
+    app.kubernetes.io/part-of: retailcorp-platform
+    app.kubernetes.io/managed-by: argocd
+  annotations:
+    # Deployment fingerprint — ArgoCD uses this to detect drift
+    deployment.kubernetes.io/revision: "{{ .Values.image.tag | default "latest" }}"
+spec:
+  # replicas intentionally NOT set here — HPA manages replica count.
+  # Setting replicas in Deployment AND HPA causes conflicts.
+  selector:
+    matchLabels:
+      app: {{ .Values.service.name }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # At most 1 extra pod during rollout (above desired)
+      maxSurge: 1
+      # Never go below desired count — zero downtime deployments
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: {{ .Values.service.name }}
+        version: {{ .Values.image.tag | default "stable" }}
+      annotations:
+        # Forces pod restart when configmap/secret changes
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | default "none" }}
+        # Prometheus scrape annotations — Istio sidecar also exposes /metrics
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ .Values.service.metricsPort | default 8080 }}"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: {{ .Values.service.name }}
+
+      # Spread pods across AZs — if one AZ goes down, service stays up
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: {{ .Values.service.name }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: {{ .Values.service.name }}
+
+      # Anti-affinity: never put 2 replicas of the same service on the same node
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: {{ .Values.service.name }}
+                topologyKey: kubernetes.io/hostname
+
+      # Graceful termination — give the app 30s to finish in-flight requests
+      terminationGracePeriodSeconds: {{ .Values.service.terminationGracePeriodSeconds | default 30 }}
+
+      containers:
+        - name: {{ .Values.service.name }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port | default 8080 }}
+              protocol: TCP
+
+          # Resource requests/limits from values.yaml — no defaults here
+          # Every service must explicitly set these (enforced by LimitRange)
+          resources:
+            requests:
+              cpu:    {{ .Values.resources.requests.cpu }}
+              memory: {{ .Values.resources.requests.memory }}
+            limits:
+              cpu:    {{ .Values.resources.limits.cpu }}
+              memory: {{ .Values.resources.limits.memory }}
+
+          # Liveness: is the app running? Restart if it returns non-200 for 3 checks.
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path | default "/healthz" }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds | default 30 }}
+            periodSeconds: 10
+            failureThreshold: 3
+
+          # Readiness: is the app ready to serve traffic?
+          # Pod only joins Service endpoints when this passes.
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path | default "/ready" }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds | default 10 }}
+            periodSeconds: 5
+            failureThreshold: 3
+
+          # Startup probe: for slow-starting apps (JVM, large model loading)
+          # Gives the app up to 2 minutes to start before liveness kicks in.
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path | default "/healthz" }}
+              port: http
+            failureThreshold: 24   # 24 × 5s = 2 minutes max startup time
+            periodSeconds: 5
+
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            {{- range .Values.env }}
+            - name: {{ .name }}
+              {{- if .value }}
+              value: {{ .value | quote }}
+              {{- else if .secretRef }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secretRef.name }}
+                  key:  {{ .secretRef.key }}
+              {{- end }}
+            {{- end }}
+
+          # Security context — principle of least privilege
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities:
+              drop: ["ALL"]
+
+          {{- if .Values.volumeMounts }}
+          volumeMounts:
+            {{- toYaml .Values.volumeMounts | nindent 12 }}
+          {{- end }}
+
+      {{- if .Values.volumes }}
+      volumes:
+        {{- toYaml .Values.volumes | nindent 8 }}
+      {{- end }}
+
+      # Only pull from ECR — no DockerHub in production
+      imagePullSecrets:
+        - name: ecr-credentials
+{{- end -}}

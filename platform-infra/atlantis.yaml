@@ -1,0 +1,161 @@
+# ==============================================================================
+# atlantis.yaml — Atlantis repo configuration
+#
+# WHAT ATLANTIS DOES (explain to interviewer):
+#   Atlantis is a Terraform pull request automation server.
+#   It runs inside your EKS cluster and listens to GitHub webhooks.
+#
+#   Workflow:
+#     1. Engineer opens a PR changing a .tf file
+#     2. Atlantis detects the PR, runs "terraform plan" automatically
+#     3. Posts the plan output as a PR comment — everyone can see EXACTLY
+#        what will change in AWS before it happens
+#     4. Senior engineer reviews the plan in the PR and comments "atlantis apply"
+#     5. Atlantis runs "terraform apply" and posts the result
+#
+#   WHY THIS IS BETTER THAN CI/CD RUNNING TERRAFORM:
+#     - Human approval gate before any infra change (plan is visible in PR)
+#     - No one can apply without a plan being reviewed first
+#     - Full audit trail — who approved what, when, with what plan output
+#     - Drift detection — plan shows if someone manually changed something
+#
+# PROJECTS:
+#   Each Terraform root module (vpc, eks, karpenter, etc.) is an Atlantis project.
+#   Atlantis detects which project to plan based on which files changed in the PR.
+# ==============================================================================
+
+version: 3
+
+# Global settings
+automerge: false          # Never auto-merge PRs — human must merge after apply
+delete_source_branch_on_merge: false
+parallel_plan: true       # Plan multiple projects simultaneously (faster PRs)
+parallel_apply: false     # Apply sequentially — avoids race conditions on shared state
+
+# Custom workflow — adds fmt + validate before plan
+workflows:
+  retailcorp:
+    plan:
+      steps:
+        - env:
+            name: TF_VAR_environment
+            value: prod
+        # terraform fmt -check → fails if any .tf file is not properly formatted
+        # Enforces consistent code style across the team
+        - run: terraform fmt -check -recursive
+        # terraform validate → catches syntax errors and invalid resource configs
+        # Runs before plan — faster feedback than waiting for AWS API calls
+        - run: terraform validate
+        - plan:
+            extra_args: ["-out=tfplan", "-detailed-exitcode"]
+    apply:
+      steps:
+        - apply:
+            extra_args: ["-auto-approve", "tfplan"]
+
+# Projects — one per Terraform root module
+projects:
+
+  # ── VPC ────────────────────────────────────────────────────────────────────
+  - name: prod-vpc
+    dir: terraform/envs/ap-south-1/prod/vpc
+    workspace: default
+    workflow: retailcorp
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "*.tfvars"
+        - "../../../modules/vpc/**/*.tf"
+      enabled: true
+    apply_requirements:
+      - approved           # At least 1 PR approval required before apply
+      - mergeable          # PR must have no merge conflicts
+
+  # ── EKS ────────────────────────────────────────────────────────────────────
+  - name: prod-eks
+    dir: terraform/envs/ap-south-1/prod/eks
+    workspace: default
+    workflow: retailcorp
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "*.tfvars"
+        - "../../../modules/eks/**/*.tf"
+        - "../../../modules/eks/**/*.yaml"
+      enabled: true
+    apply_requirements:
+      - approved
+      - mergeable
+
+  # ── KARPENTER ──────────────────────────────────────────────────────────────
+  - name: prod-karpenter
+    dir: terraform/envs/ap-south-1/prod/karpenter
+    workspace: default
+    workflow: retailcorp
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "../../../modules/karpenter/**/*.tf"
+      enabled: true
+    apply_requirements:
+      - approved
+      - mergeable
+
+  # ── ISTIO ──────────────────────────────────────────────────────────────────
+  - name: prod-istio
+    dir: terraform/envs/ap-south-1/prod/istio
+    workspace: default
+    workflow: retailcorp
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "../../../modules/istio/**/*.tf"
+        - "../../../modules/istio/**/*.yaml"
+      enabled: true
+    apply_requirements:
+      - approved
+      - mergeable
+
+  # ── ARGOCD ─────────────────────────────────────────────────────────────────
+  - name: prod-argocd
+    dir: terraform/envs/ap-south-1/prod/argocd
+    workspace: default
+    workflow: retailcorp
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "../../../modules/argocd/**/*.tf"
+        - "../../../modules/argocd/**/*.yaml"
+      enabled: true
+    apply_requirements:
+      - approved
+      - mergeable
+
+  # ── OBSERVABILITY ──────────────────────────────────────────────────────────
+  - name: prod-observability
+    dir: terraform/envs/ap-south-1/prod/observability
+    workspace: default
+    workflow: retailcorp
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "../../../modules/observability/**/*.tf"
+        - "../../../modules/observability/**/*.yaml"
+      enabled: true
+    apply_requirements:
+      - approved
+      - mergeable
+
+  # ── ECR ────────────────────────────────────────────────────────────────────
+  - name: prod-ecr
+    dir: terraform/envs/ap-south-1/prod/ecr
+    workspace: default
+    workflow: retailcorp
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "../../../modules/ecr/**/*.tf"
+      enabled: true
+    apply_requirements:
+      - approved
+      - mergeable

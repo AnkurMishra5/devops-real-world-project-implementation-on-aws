@@ -1,0 +1,72 @@
+﻿# ==============================================================================
+# product-import-service
+# Demonstrates TWO storage approaches — EFS and S3 CSI.
+# In production: use S3 CSI (simpler). EFS is here as a learning example.
+#
+# S3 CSI MOUNT (production approach):
+#   The S3 bucket retailcorp-prod-product-imports is mounted at /imports/
+#   inside the container. The pod reads seller CSV files directly:
+#     open("/imports/seller123/products.csv")
+#   No SDK download code needed. Files are streamed from S3 on read.
+#   The Mountpoint S3 CSI driver handles the FUSE mount.
+#
+# EFS MOUNT (learning example):
+#   The EFS filesystem is mounted at /staging/ inside the container.
+#   Multiple import worker pods can write processed results here simultaneously.
+#   Uses ReadWriteMany — only possible with EFS, not EBS.
+# ==============================================================================
+
+# Spot nodes — batch processing, spot interruption re-queues the SQS message
+service:
+  name: product-import-service
+  namespace: retail
+  port: 8080
+  terminationGracePeriodSeconds: 120
+image:
+  repository: 123456789012.dkr.ecr.ap-south-1.amazonaws.com/retailcorp/product-import-service
+  tag: stable
+resources:
+  requests: { cpu: 300m, memory: 512Mi }
+  limits:   { cpu: 1500m, memory: 1Gi }
+hpa:
+  minReplicas: 1
+  maxReplicas: 10
+  targetCPUUtilization: 70
+  targetMemoryUtilization: 80
+pdb:
+  minAvailable: 1
+probes:
+  liveness:  { path: /healthz, initialDelaySeconds: 20 }
+  readiness: { path: /ready,   initialDelaySeconds: 10 }
+serviceAccount:
+  roleArn: arn:aws:iam::123456789012:role/retailcorp-prod-eks-product-import-service-role
+env:
+  - { name: OTEL_SERVICE_NAME,             value: product-import-service }
+  - { name: OTEL_EXPORTER_OTLP_ENDPOINT,  value: "http://otel-collector.observability.svc.cluster.local:4318" }
+  - { name: LOG_LEVEL,                     value: info }
+  - { name: IMPORT_BUCKET_MOUNT_PATH,      value: /imports }    # S3 CSI mount path
+  - { name: STAGING_MOUNT_PATH,            value: /staging }    # EFS mount path
+  - { name: SQS_QUEUE_URL,                 value: "https://sqs.ap-south-1.amazonaws.com/123456789012/retailcorp-prod-product-import-jobs" }
+
+# S3 CSI volume — mounts S3 bucket as a read-only directory
+# The Mountpoint for Amazon S3 CSI driver handles this PVC
+volumeMounts:
+  - name: s3-imports
+    mountPath: /imports
+    readOnly: true            # Import service only reads from S3 — never writes back
+  - name: efs-staging
+    mountPath: /staging       # EFS: read+write, shared across all import worker pods
+  - name: tmp
+    mountPath: /tmp           # Required because readOnlyRootFilesystem: true in security context
+
+volumes:
+  - name: s3-imports
+    persistentVolumeClaim:
+      claimName: product-import-s3-pvc
+
+  - name: efs-staging
+    persistentVolumeClaim:
+      claimName: product-import-efs-pvc
+
+  - name: tmp
+    emptyDir: {}              # Ephemeral, lives only for pod lifetime

@@ -1,0 +1,36 @@
+﻿apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reviews-service
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: retail
+  source:
+    repoURL: https://github.com/retailcorp/retail-app
+    targetRevision: main
+    path: services/reviews-service
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-prod.yaml    # Production overrides (image tags, replica counts)
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: retail
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false   # Namespace pre-created by Istio module
+      - ServerSideApply=true
+  # Health check — ArgoCD waits for Deployment to be fully available
+  # before marking sync as successful. Prevents partial rollouts.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas       # HPA manages replicas — ignore drift here

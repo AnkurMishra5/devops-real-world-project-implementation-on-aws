@@ -1,0 +1,10 @@
+﻿apiVersion: v2
+name: pricing-service
+description: Dynamic pricing engine. Applies rules, discounts, B2B tiers. Redis cache for prices.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: service-template
+    version: "1.4.0"
+    repository: "file://../../charts/service-template"

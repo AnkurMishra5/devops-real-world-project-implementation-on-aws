@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    app.kubernetes.io/part-of: retailcorp-platform
+    # NO istio-injection label here — observability tools don't need mTLS
+    # Adding Istio sidecar to Prometheus would intercept its scrape connections
+    # and cause scraping to fail due to mTLS handshake errors

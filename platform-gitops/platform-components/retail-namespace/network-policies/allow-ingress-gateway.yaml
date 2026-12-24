@@ -1,0 +1,18 @@
+# Allow Istio IngressGateway (in istio-ingress namespace) to send traffic
+# to retail pods. Without this, the gateway cannot reach the ui service.
+# The ui pod receives external traffic only from the IngressGateway —
+# never directly from the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-from-istio-ingress
+  namespace: retail
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-ingress

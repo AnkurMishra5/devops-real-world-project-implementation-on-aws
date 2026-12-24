@@ -1,0 +1,20 @@
+# Allow all pods within the retail namespace to talk to each other.
+# This covers all service-to-service calls: ui→catalog, checkout→payment, etc.
+# Istio AuthorizationPolicy then enforces WHICH services can call which
+# at the application layer on top of this broad network-layer allow.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-intra-retail
+  namespace: retail
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}   # Any pod in the same namespace (retail)
+  egress:
+    - to:
+        - podSelector: {}   # Any pod in the same namespace (retail)

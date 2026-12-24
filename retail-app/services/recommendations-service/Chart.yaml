@@ -1,0 +1,10 @@
+﻿apiVersion: v2
+name: recommendations-service
+description: ML-based product recommendations. Calls SageMaker endpoint for real-time inference.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: service-template
+    version: "1.4.0"
+    repository: "file://../../charts/service-template"

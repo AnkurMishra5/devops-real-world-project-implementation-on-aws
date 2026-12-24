@@ -1,0 +1,93 @@
+# ==============================================================================
+# NodePool: ondemand — RetailCorp Production
+#
+# WHO LANDS HERE:
+#   Pods that set node.kubernetes.io/capacity-type: on-demand via nodeSelector,
+#   OR services that use this nodePool's label selector in their affinity rules.
+#   Examples: payment-service, order-service, fraud-detection, auth-service.
+#   Any service where a spot interruption mid-request would cause data loss
+#   or a failed financial transaction belongs on on-demand nodes.
+#
+# INSTANCE SELECTION (m6i, c6i family):
+#   m6i: memory-balanced general purpose. Good for most microservices.
+#   c6i: compute-optimized. Good for auth (JWT), fraud detection, search.
+#   Both are Intel Xeon — consistent, predictable performance.
+#   Sizes large→4xlarge: gives Karpenter flexibility to bin-pack.
+#   Excluding micro/small/medium — too small for production JVM/Go services.
+#
+# WEIGHT: 50 (lower than spot's 100)
+#   When both NodePools can satisfy a pod's requirements, Karpenter picks the
+#   higher-weight NodePool first. Spot has weight 100 so stateless services
+#   land there first. Only pods that explicitly require on-demand (or when spot
+#   capacity is unavailable) come here.
+#
+# DISRUPTION (consolidateAfter: 5m):
+#   Karpenter waits 5 minutes of underutilization before consolidating.
+#   This prevents nodes from being recycled during brief traffic lulls
+#   (post-deployment, post-maintenance, cron-job completion, etc.).
+# ==============================================================================
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: ondemand
+spec:
+  template:
+    metadata:
+      labels:
+        node.kubernetes.io/nodepool: "ondemand"
+        billing/capacity-type: "on-demand"
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: retailcorp-prod
+
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+
+        - key: kubernetes.io/os
+          operator: In
+          values: ["linux"]
+
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+
+        # m6i: general purpose / c6i: compute-optimized
+        # Both are production-grade, non-burstable, dedicated vCPUs
+        - key: karpenter.k8s.aws/instance-family
+          operator: In
+          values: ["m6i", "c6i", "m6a", "c6a"]
+
+        # large (2 vCPU, 8GB) → 4xlarge (16 vCPU, 64GB)
+        # Karpenter picks the most cost-efficient size for the pending pod
+        - key: karpenter.k8s.aws/instance-size
+          operator: In
+          values: ["large", "xlarge", "2xlarge", "4xlarge"]
+
+        # ap-south-1 has 3 AZs — spread nodes across all three
+        - key: topology.kubernetes.io/zone
+          operator: In
+          values: ["ap-south-1a", "ap-south-1b", "ap-south-1c"]
+
+      # On-demand nodes do NOT get startup taints — pods land immediately
+      taints: []
+
+  # Production cluster limits — prevents runaway scaling from a bug or attack
+  limits:
+    cpu: "200"       # ~50 m6i.large nodes equivalent
+    memory: "800Gi"
+
+  # Priority relative to other NodePools — higher weight = preferred
+  weight: 50
+
+  disruption:
+    # WhenEmptyOrUnderutilized: consolidate when a node is empty OR
+    # when moving its pods to other existing nodes would free it up
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m   # Wait 5 minutes before consolidating — avoids thrashing
+    # budgets: control how many nodes Karpenter can disrupt simultaneously
+    budgets:
+      - nodes: "10%"       # Never disrupt more than 10% of nodes at once

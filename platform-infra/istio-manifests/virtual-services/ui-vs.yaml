@@ -1,0 +1,30 @@
+# VirtualService: ui
+# Routes external traffic from the Gateway to the ui service.
+# Also defines retry policy — if ui returns 5xx, retry up to 3 times
+# with a 2s timeout per attempt. Prevents cascading failures during deploys.
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: ui
+  namespace: retail
+spec:
+  hosts:
+    - "app.retailcorp.in"
+  gateways:
+    - istio-ingress/retailcorp-gateway
+    - mesh                            # Also applies inside the mesh (service-to-service)
+  http:
+    - match:
+        - uri:
+            prefix: "/"
+      route:
+        - destination:
+            host: ui
+            port:
+              number: 8080
+            subset: stable            # Defined in DestinationRule
+      timeout: 30s
+      retries:
+        attempts: 3
+        perTryTimeout: 10s
+        retryOn: "5xx,reset,connect-failure,retriable-4xx"

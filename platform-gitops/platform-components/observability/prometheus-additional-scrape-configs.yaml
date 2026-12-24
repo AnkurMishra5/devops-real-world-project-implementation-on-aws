@@ -1,0 +1,41 @@
+# Additional Prometheus scrape configs as a Secret
+# kube-prometheus-stack reads this Secret and merges with its own scrape config
+apiVersion: v1
+kind: Secret
+metadata:
+  name: additional-scrape-configs
+  namespace: observability
+stringData:
+  prometheus-additional.yaml: |
+    # Scrape Istio control plane metrics
+    - job_name: 'istiod'
+      kubernetes_sd_configs:
+        - role: endpoints
+          namespaces:
+            names: [istio-system]
+      relabel_configs:
+        - source_labels: [__meta_kubernetes_service_name]
+          action: keep
+          regex: istiod
+
+    # Scrape Karpenter metrics
+    - job_name: 'karpenter'
+      kubernetes_sd_configs:
+        - role: endpoints
+          namespaces:
+            names: [karpenter]
+      relabel_configs:
+        - source_labels: [__meta_kubernetes_service_name]
+          action: keep
+          regex: karpenter
+
+    # Scrape ArgoCD metrics
+    - job_name: 'argocd'
+      kubernetes_sd_configs:
+        - role: endpoints
+          namespaces:
+            names: [argocd]
+      relabel_configs:
+        - source_labels: [__meta_kubernetes_service_name]
+          action: keep
+          regex: argocd-metrics

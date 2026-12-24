@@ -1,0 +1,10 @@
+﻿apiVersion: v2
+name: wishlist-service
+description: User wishlists and saved items. DynamoDB.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: service-template
+    version: "1.4.0"
+    repository: "file://../../charts/service-template"

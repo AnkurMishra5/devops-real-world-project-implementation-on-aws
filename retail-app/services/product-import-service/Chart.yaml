@@ -1,0 +1,10 @@
+﻿apiVersion: v2
+name: product-import-service
+description: Bulk product onboarding — parses seller uploads, validates, publishes to catalog. SQS + S3.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+dependencies:
+  - name: service-template
+    version: "1.4.0"
+    repository: "file://../../charts/service-template"
