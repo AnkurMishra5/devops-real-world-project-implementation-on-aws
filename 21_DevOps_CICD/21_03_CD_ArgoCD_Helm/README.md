@@ -70,7 +70,7 @@ argocd repo add https://github.com/stacksimplify/aws-devops-github-actions-ecr-a
 
 argocd repo add https://github.com/stacksimplify/aws-devops-github-actions-ecr-argocd3.git \
   --username stacksimplify \
-  --password REDACTED_TOKEN \
+  --password <REDACTED_TOKEN> \
   --name aws-devops-github-actions-ecr-argocd3  
 ```
 
